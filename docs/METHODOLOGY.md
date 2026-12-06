@@ -1,0 +1,73 @@
+# Methodology
+
+This document defines how Systokardia treats evidence. The same rules apply to every domain pack.
+
+## Market ECG
+
+The cardiology analogy is useful only if each term has a precise market definition. The mapping below is a hypothesis to test, not an assumption.
+
+| Cardiac concept | Market analog |
+|---|---|
+| Heartbeat | One information-driven bar (dollar, volume, or tick-imbalance bar) |
+| RR interval | Clock-time duration of each information-driven bar |
+| SDNN | Standard deviation of bar durations in a window |
+| RMSSD | Root mean square of successive duration differences |
+| pNN50 | Share of successive duration differences above a threshold |
+| Poincare SD1, SD2 | Short-term and long-term spread of the duration return map |
+| LF/HF power | Lomb-Scargle band power ratio on the duration series |
+| Sample entropy, DFA | Same estimators applied to durations and to returns |
+| Ectopic beat | Detected outlier event |
+| Arrhythmia | Detected regime break or loss of regularity |
+
+Heart rate variability definitions follow the Task Force of the European Society of Cardiology and the North American Society of Pacing and Electrophysiology (1996). Sample entropy follows Richman and Moorman (2000), and detrended fluctuation analysis follows Peng et al. (1994).
+
+## Hypotheses
+
+- **H1.** Variability and entropy metrics of the bar-duration series carry information about subsequent realized volatility beyond a realized-volatility baseline.
+- **H2.** Loss of duration regularity precedes or coincides with regime breaks detected by independent methods.
+
+Hypotheses are registered in the ledger before testing. A null result is a valid outcome and is reported as prominently as a positive one.
+
+## Validation principles
+
+1. **No look-ahead.** Every rolling feature uses only past data at each timestamp.
+2. **Purge and embargo** around every test fold, following Lopez de Prado (2018).
+3. **Honest trial counts.** The Deflated Sharpe Ratio (Bailey and Lopez de Prado, 2014) reads the number of trials from the ledger, so exploration cannot be hidden.
+4. **Overfitting probability.** The Probability of Backtest Overfitting is estimated with combinatorially symmetric cross-validation (Bailey, Borwein, Lopez de Prado, and Zhu, 2017).
+5. **Uncertainty everywhere.** Every reported statistic carries an interval from the stationary bootstrap (Politis and Romano, 1994).
+6. **Multiple testing.** Holm and Benjamini-Hochberg corrections apply across a hypothesis family.
+7. **Baselines are mandatory.** Every ECG-based signal is reported against realized volatility, a GARCH-family model, and a naive benchmark.
+
+## Known-answer tests
+
+Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
+
+HRV implementations are also checked against published reference values on public ECG RR data.
+
+## Tail risk
+
+VaR is backtested with the Kupiec (1995) unconditional coverage test and the Christoffersen (1998) independence test. Tail behavior is modeled with peaks-over-threshold and a generalized Pareto fit, following McNeil, Frey, and Embrechts (2015). Threshold diagnostics are always shown so the choice of threshold can be inspected.
+
+## Cardio-Actuarial pack
+
+- Survival analysis needs time-to-event data. Datasets with only a binary label serve as classification baselines and never support survival claims. The base model is Cox regression (Cox, 1972), with competing risks following Fine and Gray (1999).
+- Models are judged on discrimination, calibration, and decision value, the last through decision curve analysis (Vickers and Elkin, 2006).
+- Cost and tariff parameters in claims simulation are explicit assumptions in a config file. They are not presented as real insurer or national-scheme figures unless a public source is cited.
+- Group-level fairness metrics are reported for audit. Protected attributes are never used as pricing inputs.
+- Every trained model produces a model card covering data, intended use, limits, metrics, and fairness results.
+
+## References
+
+- Bailey, D. H., Borwein, J. M., Lopez de Prado, M., and Zhu, Q. J. (2017). The probability of backtest overfitting. *Journal of Computational Finance*, 20(4), 39-69.
+- Bailey, D. H., and Lopez de Prado, M. (2014). The deflated Sharpe ratio. *Journal of Portfolio Management*, 40(5), 94-107.
+- Christoffersen, P. F. (1998). Evaluating interval forecasts. *International Economic Review*, 39(4), 841-862.
+- Cox, D. R. (1972). Regression models and life-tables. *Journal of the Royal Statistical Society: Series B*, 34(2), 187-220.
+- Fine, J. P., and Gray, R. J. (1999). A proportional hazards model for the subdistribution of a competing risk. *Journal of the American Statistical Association*, 94(446), 496-509.
+- Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*, 3(2), 73-84.
+- Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
+- McNeil, A. J., Frey, R., and Embrechts, P. (2015). *Quantitative Risk Management* (rev. ed.). Princeton University Press.
+- Peng, C.-K., et al. (1994). Mosaic organization of DNA nucleotides. *Physical Review E*, 49(2), 1685-1689.
+- Politis, D. N., and Romano, J. P. (1994). The stationary bootstrap. *Journal of the American Statistical Association*, 89(428), 1303-1313.
+- Richman, J. S., and Moorman, J. R. (2000). Physiological time-series analysis using approximate entropy and sample entropy. *American Journal of Physiology: Heart and Circulatory Physiology*, 278(6), H2039-H2049.
+- Task Force of the European Society of Cardiology and the North American Society of Pacing and Electrophysiology (1996). Heart rate variability: standards of measurement, physiological interpretation, and clinical use. *Circulation*, 93(5), 1043-1065.
+- Vickers, A. J., and Elkin, E. B. (2006). Decision curve analysis. *Medical Decision Making*, 26(6), 565-574.

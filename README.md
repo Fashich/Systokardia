@@ -17,8 +17,10 @@ Systokardia applies methods from cardiac signal analysis to financial time serie
 
 ## Documentation
 
-- [Product Requirements Document](docs/PRD.md) (Word version: [PRD.docx](docs/PRD.docx))
-- [Data sources register](docs/DATA_SOURCES.md)
+- [Architecture](docs/ARCHITECTURE.md): modules, run anatomy, interfaces, stack
+- [Methodology](docs/METHODOLOGY.md): validation principles, Market ECG definitions, references
+- [Data sources](docs/DATA_SOURCES.md): datasets and license status
+- [Contributing](CONTRIBUTING.md): branch model, commit rules, release steps
 
 ## Scope and safety
 
@@ -33,7 +35,7 @@ Systokardia is a research tool. It does not execute orders, it does not provide 
 | 2 | Cardio-Actuarial pack, fairness audit, report export |
 | 3 | Hardening, documentation site, v1.0 release |
 
-Phases close when their exit criteria are met, not on a fixed date. Details are in the PRD.
+Phases close when their exit criteria are met, not on a fixed date.
 
 ## License
 
