@@ -95,7 +95,7 @@ The TUI offers a dashboard, a data browser, an ECG view, a validation report, a 
 | Web | React or Preact, TypeScript, Vite, Tailwind |
 | Tooling | uv, ruff, mypy, pytest, hypothesis, pre-commit, GitHub Actions |
 
-These choices are provisional until recorded as ADRs.
+Decisions recorded in `docs/adr/` are final until superseded: [0001](adr/0001-ledger-storage.md) for ledger storage, [0002](adr/0002-run-identity-hashing-randomness.md) for run identity, hashing, and randomness, and [0003](adr/0003-python-tooling.md) for Python tooling. The remaining choices are provisional until recorded as ADRs.
 
 ## Repository layout
 
