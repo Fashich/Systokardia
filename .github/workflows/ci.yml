@@ -5,6 +5,8 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+  schedule:
+    - cron: "17 3 * * 1"
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -15,6 +17,7 @@ permissions:
 
 jobs:
   quality:
+    if: github.event_name != 'schedule'
     name: quality (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -36,3 +39,19 @@ jobs:
 
       - name: Format, lint, types, tests
         run: uv run python scripts/check.py
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Export locked requirements
+        run: uv export --locked --no-emit-project --no-hashes -o requirements-audit.txt
+
+      - name: Audit against known vulnerabilities
+        run: uvx pip-audit -r requirements-audit.txt --no-deps --disable-pip
