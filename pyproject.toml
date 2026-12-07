@@ -22,7 +22,10 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Typing :: Typed",
 ]
-dependencies = []
+dependencies = [
+    "numpy>=2.0",
+    "pydantic>=2.10",
+]
 
 [project.urls]
 Homepage = "https://github.com/Fashich/Systokardia"
@@ -79,6 +82,7 @@ python_version = "3.12"
 strict = true
 warn_unreachable = true
 files = ["src", "tests", "scripts"]
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"
