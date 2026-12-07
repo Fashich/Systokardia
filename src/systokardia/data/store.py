@@ -22,6 +22,7 @@ import polars as pl
 import pyarrow.parquet as pq
 
 from systokardia.core.errors import DataError
+from systokardia.core.files import place_new_file
 from systokardia.core.hashing import file_hash
 from systokardia.data.canonical import content_hash
 from systokardia.data.home import DataHome
@@ -52,15 +53,9 @@ def _read_back(path: Path) -> pl.DataFrame:
 def _place(temp: Path, target: Path) -> None:
     """Move ``temp`` to ``target`` without ever replacing an existing file."""
     try:
-        os.link(temp, target)
+        place_new_file(temp, target)
     except FileExistsError as exc:
         raise DataError(f"{target} already exists; cached files are never replaced") from exc
-    except OSError:
-        # No hard links on this file system. One writer at a time (ADR 0007 section 6) keeps
-        # the gap between this check and the rename closed.
-        if target.exists():
-            raise DataError(f"{target} already exists; cached files are never replaced") from None
-        os.replace(temp, target)
 
 
 def write_parquet(

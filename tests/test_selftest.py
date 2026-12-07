@@ -14,6 +14,7 @@ from systokardia.core.selftest import CHECKS, SELFTEST_SEED, report_dict, run_se
 from systokardia.ledger import Ledger
 
 runner = CliRunner()
+pytestmark = pytest.mark.usefixtures("cli_env")
 
 
 def test_all_pinned_answers_hold() -> None:

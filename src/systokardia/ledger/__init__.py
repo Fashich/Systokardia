@@ -1,5 +1,6 @@
 """Append-only reproducibility ledger."""
 
+from systokardia.ledger.copy import copy_ledger
 from systokardia.ledger.datasets import DatasetInput, DatasetRecord
 from systokardia.ledger.models import (
     COUNTED_RUN_KINDS,
@@ -40,6 +41,7 @@ __all__ = [
     "RegistrationInput",
     "RunInput",
     "RunRecord",
+    "copy_ledger",
     "current_code_version",
     "load_registration",
 ]

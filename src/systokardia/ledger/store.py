@@ -532,6 +532,10 @@ class Ledger:
         """Close the database connection."""
         self._conn.close()
 
+    def record_count(self) -> int:
+        """Number of records of every type in the hash chain."""
+        return int(self._conn.execute("SELECT COUNT(*) FROM chain").fetchone()[0])
+
     def __len__(self) -> int:
         return int(self._conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
 

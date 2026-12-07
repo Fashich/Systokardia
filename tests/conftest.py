@@ -80,3 +80,15 @@ def sample_table() -> pl.DataFrame:
             "tag": pl.String,
         },
     )
+
+
+@pytest.fixture
+def cli_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the CLI's default data home into ``tmp_path`` and run from there.
+
+    No test may read or write the real per-user data home or a ledger in the repository.
+    """
+    monkeypatch.setenv("SYSTOKARDIA_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("SYSTOKARDIA_LEDGER", raising=False)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
