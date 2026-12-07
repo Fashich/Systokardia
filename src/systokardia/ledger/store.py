@@ -280,6 +280,23 @@ _SQL_DATASET_INSERT = (
 )
 _SQL_DATASET_GET = f"SELECT {_DS} FROM datasets WHERE dataset_id = ?"  # noqa: S608
 _SQL_DATASET_LIST = f"SELECT {_DS} FROM datasets ORDER BY seq"  # noqa: S608
+#: Every stated field of a dataset record; a record equal on all of them is not added again.
+_SQL_DATASET_SAME = (
+    "SELECT dataset_id FROM datasets WHERE provider = ? AND symbol = ? AND dataset = ? "
+    "AND period = ? AND content_hash = ? AND file_hash = ? AND row_count = ? "
+    "AND normalization_version = ? AND manifest_json = ? ORDER BY seq DESC LIMIT 1"
+)
+_DATASET_SAME_FIELDS = (
+    "provider",
+    "symbol",
+    "dataset",
+    "period",
+    "content_hash",
+    "file_hash",
+    "row_count",
+    "normalization_version",
+    "manifest_json",
+)
 #: Fields of a dataset record kept together as canonical JSON.
 _MANIFEST_FIELDS = ("source_hashes", "table_schema", "report")
 
@@ -760,6 +777,9 @@ class Ledger:
         """Record a cached dataset and return the stored record (ADR 0007 section 3).
 
         The ledger assigns the dataset id (``ds-YYYYMMDD-NNNN``), the time and the chain fields.
+        A record equal to an earlier one in every stated field is not added again; the earlier
+        record is returned. A record that differs in any field, for example a new content hash
+        for the same provider, symbol, dataset and period, is added.
         """
         moment = (now or datetime.now(UTC)).astimezone(UTC)
         day = moment.strftime("%Y%m%d")
@@ -769,6 +789,12 @@ class Ledger:
         fields["manifest_json"] = canonical_json({name: values[name] for name in _MANIFEST_FIELDS})
         self._conn.execute("BEGIN IMMEDIATE")
         try:
+            same = self._conn.execute(
+                _SQL_DATASET_SAME, tuple(fields[name] for name in _DATASET_SAME_FIELDS)
+            ).fetchone()
+            if same is not None:
+                self._conn.execute("COMMIT")
+                return self.get_dataset(same[0])
             today = self._conn.execute(
                 "SELECT COUNT(*) FROM datasets WHERE dataset_id LIKE ?", (f"ds-{day}-%",)
             ).fetchone()[0]

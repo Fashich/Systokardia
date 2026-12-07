@@ -256,3 +256,57 @@ def test_unreadable_manifest_is_reported(tmp_path: Path) -> None:
         with pytest.raises(LedgerError, match="ds-20261207-0001 has an unreadable manifest"):
             ledger.list_datasets()
         assert any("record hash" in p for p in ledger.verify_chain())
+
+
+# Repeated records (ADR 0007 clarifications) --------------------------------------------------
+
+DAY2 = datetime(2026, 12, 8, 7, 0, 0, tzinfo=UTC)
+
+
+def _chain_length(path: Path) -> int:
+    return int(_dump(path, "SELECT COUNT(*) FROM chain")[0][0])
+
+
+def test_an_identical_record_is_not_appended_again(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    with Ledger(path) as ledger:
+        first = ledger.record_dataset(dataset_input(), now=DAY1)
+        length = _chain_length(path)
+        again = ledger.record_dataset(dataset_input(), now=DAY2)
+        assert again == first
+        assert ledger.list_datasets() == [first]
+        assert _chain_length(path) == length
+        assert ledger.verify_chain() == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"content_hash": "cc" * 32},
+        {"file_hash": "dd" * 32},
+        {"row_count": 4},
+        {"normalization_version": 2},
+        {"source_hashes": {"test-source.zip": "ee" * 32}},
+        {"report": {"rows": 3, "out_of_order": 1}},
+    ],
+)
+def test_a_record_that_differs_in_any_field_is_appended(
+    tmp_path: Path, overrides: dict[str, Any]
+) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    with Ledger(path) as ledger:
+        first = ledger.record_dataset(dataset_input(), now=DAY1)
+        second = ledger.record_dataset(dataset_input(**overrides), now=DAY2)
+        assert second.dataset_id == "ds-20261208-0001"
+        assert second.prev_hash == first.record_hash
+        assert ledger.list_datasets() == [first, second]
+        assert ledger.verify_chain() == []
+
+
+def test_an_identical_record_after_a_different_one_is_not_appended(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    with Ledger(path) as ledger:
+        first = ledger.record_dataset(dataset_input(), now=DAY1)
+        changed = ledger.record_dataset(dataset_input(content_hash="cc" * 32), now=DAY1)
+        assert ledger.record_dataset(dataset_input(), now=DAY2) == first
+        assert ledger.list_datasets() == [first, changed]

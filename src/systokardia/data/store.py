@@ -153,6 +153,7 @@ def store_dataset(
 
     The file is written first, so a recorded dataset always has its file. If recording fails,
     the file stays and a later ``data ls`` shows it without a record.
+    Rebuilding an identical file after it was lost returns the earlier record and adds none.
 
     Raises:
         DataError: if a name, the table or the write is refused.
