@@ -19,6 +19,7 @@ from systokardia.data import DataHome, store_dataset, write_parquet
 from systokardia.ledger import DatasetInput, Ledger, RunInput
 
 runner = CliRunner()
+pytestmark = pytest.mark.usefixtures("cli_env")
 FIXTURE = Path(__file__).parent / "fixtures" / "aggtrades_sample.csv"
 MOMENT = datetime(2026, 12, 7, 9, 30, tzinfo=UTC)
 
@@ -523,3 +524,87 @@ def test_restoring_an_identical_file_adds_no_record(tmp_path: Path) -> None:
         )
         assert again == before[0]
         assert ledger.list_datasets() == before
+
+
+# Default ledger in the data home --------------------------------------------------------------
+
+
+def test_the_default_ledger_lives_in_the_data_home(cli_env: Path) -> None:
+    result = runner.invoke(app, ["selftest"])
+    assert result.exit_code == 0, result.output
+    assert (cli_env / "home" / "ledger.sqlite").is_file()
+    assert not (cli_env / ".systokardia").exists()
+    assert "warning" not in result.output
+
+
+def test_the_old_ledger_is_used_with_a_warning(cli_env: Path) -> None:
+    legacy = cli_env / ".systokardia" / "ledger.sqlite3"
+    legacy.parent.mkdir()
+    run_id = record_runs(legacy, 1)[0]
+    result = runner.invoke(app, ["ledger", "ls", "--json"])
+    assert result.exit_code == 0
+    assert [r["run_id"] for r in json.loads(result.stdout)] == [run_id]
+    assert "warning: using the old ledger" in result.stderr
+    assert "systokardia ledger copy" in result.stderr
+    assert not (cli_env / "home" / "ledger.sqlite").exists()
+
+
+def test_the_new_ledger_wins_when_both_exist(cli_env: Path) -> None:
+    legacy = cli_env / ".systokardia" / "ledger.sqlite3"
+    legacy.parent.mkdir()
+    record_runs(legacy, 1)
+    (cli_env / "home").mkdir()
+    record_runs(cli_env / "home" / "ledger.sqlite", 2)
+    result = runner.invoke(app, ["ledger", "ls", "--json"])
+    assert len(json.loads(result.stdout)) == 2
+    assert result.stderr == ""
+
+
+def test_an_explicit_ledger_needs_no_warning(cli_env: Path) -> None:
+    legacy = cli_env / ".systokardia" / "ledger.sqlite3"
+    legacy.parent.mkdir()
+    record_runs(legacy, 1)
+    result = runner.invoke(app, ["ledger", "ls", "--ledger", str(legacy), "--json"])
+    assert len(json.loads(result.stdout)) == 1
+    assert result.stderr == ""
+
+
+def test_home_option_moves_the_default_ledger(cli_env: Path) -> None:
+    other = cli_env / "other-home"
+    result = runner.invoke(app, ["selftest", "--home", str(other)])
+    assert result.exit_code == 0, result.output
+    assert (other / "ledger.sqlite").is_file()
+
+
+def test_ledger_copy_copies_the_old_ledger(cli_env: Path) -> None:
+    legacy = cli_env / ".systokardia" / "ledger.sqlite3"
+    legacy.parent.mkdir()
+    ids = record_runs(legacy, 2)
+    before = legacy.read_bytes()
+    result = runner.invoke(app, ["ledger", "copy"])
+    assert result.exit_code == 0, result.output
+    target = cli_env / "home" / "ledger.sqlite"
+    assert f"copied 2 records from {legacy.resolve()} to {target}" in result.output
+    assert "left in place" in result.output
+    assert legacy.read_bytes() == before
+    listed = runner.invoke(app, ["ledger", "ls", "--json"])
+    assert [r["run_id"] for r in json.loads(listed.stdout)] == ids
+    assert listed.stderr == ""
+    again = runner.invoke(app, ["ledger", "copy"])
+    assert again.exit_code == 1
+    assert "already exists" in again.output
+
+
+def test_ledger_copy_from_another_file(cli_env: Path) -> None:
+    source = cli_env / "elsewhere.sqlite3"
+    record_runs(source, 1)
+    result = runner.invoke(app, ["ledger", "copy", "--from", str(source)])
+    assert result.exit_code == 0, result.output
+    assert (cli_env / "home" / "ledger.sqlite").is_file()
+
+
+def test_ledger_copy_without_an_old_ledger_fails_cleanly(cli_env: Path) -> None:
+    result = runner.invoke(app, ["ledger", "copy"])
+    assert result.exit_code == 1
+    assert "no ledger at" in result.output
+    assert "Traceback" not in result.output

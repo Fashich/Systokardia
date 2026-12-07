@@ -30,10 +30,12 @@ from systokardia.ledger import (
     Registration,
     RunInput,
     RunRecord,
+    copy_ledger,
     load_registration,
 )
 
-DEFAULT_LEDGER = Path(".systokardia") / "ledger.sqlite3"
+#: Where the CLI kept the ledger before it moved into the data home (ADR 0007).
+LEGACY_LEDGER = Path(".systokardia") / "ledger.sqlite3"
 
 app = typer.Typer(
     name="systokardia",
@@ -52,12 +54,12 @@ app.add_typer(data_app, name="data")
 app.add_typer(hypothesis_app, name="hypothesis")
 
 LedgerPath = Annotated[
-    Path,
+    Path | None,
     typer.Option(
         "--ledger",
         envvar="SYSTOKARDIA_LEDGER",
         dir_okay=False,
-        help="Ledger file.",
+        help="Ledger file. Defaults to ledger.sqlite in the data home.",
     ),
 ]
 AsJson = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON.")]
@@ -110,6 +112,25 @@ def root(
     ] = False,
 ) -> None:
     """Auditable risk research lab."""
+
+
+def _ledger_path(ledger: Path | None, home: Path | None) -> Path:
+    """The ledger to use: ``--ledger``, else ``<home>/ledger.sqlite``.
+
+    While the data home has no ledger yet but the old ``.systokardia/ledger.sqlite3`` exists,
+    the old file is used and a warning names the command that copies it.
+    """
+    if ledger is not None:
+        return ledger
+    target = DataHome.resolve(home).ledger_path
+    if not target.exists() and LEGACY_LEDGER.is_file():
+        typer.echo(
+            f"warning: using the old ledger at {LEGACY_LEDGER}; run 'systokardia ledger copy' "
+            f"to copy it to {target}",
+            err=True,
+        )
+        return LEGACY_LEDGER
+    return target
 
 
 def _open_existing(path: Path) -> Ledger:
@@ -190,7 +211,8 @@ def _ledger_ls_families(ledger: Path, as_json: bool) -> None:
 @ledger_app.command("list", hidden=True)
 @handle_errors
 def ledger_ls(
-    ledger: LedgerPath = DEFAULT_LEDGER,
+    ledger: LedgerPath = None,
+    home: HomePath = None,
     as_json: AsJson = False,
     limit: Annotated[int | None, typer.Option(min=1, help="Show only the newest runs.")] = None,
     families: Annotated[
@@ -198,6 +220,7 @@ def ledger_ls(
     ] = False,
 ) -> None:
     """List recorded runs, oldest first, or the hypothesis families with --families."""
+    ledger = _ledger_path(ledger, home)
     if families:
         _ledger_ls_families(ledger, as_json)
         return
@@ -245,10 +268,12 @@ def ledger_ls(
 @handle_errors
 def ledger_show(
     run_id: Annotated[str, typer.Argument(help="Run id, for example r-20261207-0001.")],
-    ledger: LedgerPath = DEFAULT_LEDGER,
+    ledger: LedgerPath = None,
+    home: HomePath = None,
     as_json: AsJson = False,
 ) -> None:
     """Show every field of one run."""
+    ledger = _ledger_path(ledger, home)
     with _open_existing(ledger) as handle:
         record = handle.get(run_id)
     data = _record_dict(record)
@@ -260,8 +285,9 @@ def ledger_show(
 
 @ledger_app.command("check")
 @handle_errors
-def ledger_check(ledger: LedgerPath = DEFAULT_LEDGER) -> None:
+def ledger_check(ledger: LedgerPath = None, home: HomePath = None) -> None:
     """Verify the hash chain of the whole ledger."""
+    ledger = _ledger_path(ledger, home)
     with _open_existing(ledger) as handle:
         problems = handle.verify_chain()
         runs = len(handle)
@@ -277,6 +303,22 @@ def ledger_check(ledger: LedgerPath = DEFAULT_LEDGER) -> None:
     )
 
 
+@ledger_app.command("copy")
+@handle_errors
+def ledger_copy(
+    source: Annotated[
+        Path,
+        typer.Option("--from", dir_okay=False, help="Ledger to copy."),
+    ] = LEGACY_LEDGER,
+    home: HomePath = None,
+) -> None:
+    """Copy a ledger to ledger.sqlite in the data home. The original is never changed."""
+    target = DataHome.resolve(home).ledger_path
+    count = copy_ledger(source, target)
+    typer.echo(f"copied {count} records from {source.resolve()} to {target}")
+    typer.echo(f"the hash chain of the copy verifies; {source} is left in place")
+
+
 def _registration_json(registration: Registration) -> str:
     return json.dumps(registration.model_dump(mode="json"), indent=2)
 
@@ -285,10 +327,12 @@ def _registration_json(registration: Registration) -> str:
 @handle_errors
 def hypothesis_register(
     file: Annotated[Path, typer.Argument(help="Registration file (JSON, see ADR 0006).")],
-    ledger: LedgerPath = DEFAULT_LEDGER,
+    ledger: LedgerPath = None,
+    home: HomePath = None,
     as_json: AsJson = False,
 ) -> None:
     """Record a pre-registration in the ledger before any confirmatory run."""
+    ledger = _ledger_path(ledger, home)
     source = load_registration(file)
     with Ledger(ledger) as handle:
         registration = handle.register(source)
@@ -312,11 +356,13 @@ def hypothesis_register(
 @hypothesis_app.command("ls")
 @handle_errors
 def hypothesis_ls(
-    ledger: LedgerPath = DEFAULT_LEDGER,
+    ledger: LedgerPath = None,
+    home: HomePath = None,
     as_json: AsJson = False,
     family: Annotated[str | None, typer.Option(help="Show only this family.")] = None,
 ) -> None:
     """List registrations, oldest first."""
+    ledger = _ledger_path(ledger, home)
     registrations: list[Registration] = []
     if ledger.is_file():
         with Ledger(ledger) as handle:
@@ -346,10 +392,12 @@ def hypothesis_ls(
 @handle_errors
 def hypothesis_show(
     registration_id: Annotated[str, typer.Argument(help="Registration id, e.g. reg-20261207-01.")],
-    ledger: LedgerPath = DEFAULT_LEDGER,
+    ledger: LedgerPath = None,
+    home: HomePath = None,
     as_json: AsJson = False,
 ) -> None:
     """Show one registration in full."""
+    ledger = _ledger_path(ledger, home)
     with _open_existing(ledger) as handle:
         r = handle.get_registration(registration_id)
     if as_json:
@@ -473,10 +521,11 @@ def _dataset_rows(home: DataHome, ledger: Path) -> list[dict[str, Any]]:
 @handle_errors
 def data_ls(
     home: HomePath = None,
-    ledger: LedgerPath = DEFAULT_LEDGER,
+    ledger: LedgerPath = None,
     as_json: AsJson = False,
 ) -> None:
     """List cached Parquet files and their dataset records, checking each file hash."""
+    ledger = _ledger_path(ledger, home)
     rows = _dataset_rows(DataHome.resolve(home), ledger)
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
@@ -535,13 +584,15 @@ def data_query(
 @app.command("selftest")
 @handle_errors
 def selftest(
-    ledger: LedgerPath = DEFAULT_LEDGER,
+    ledger: LedgerPath = None,
+    home: HomePath = None,
     as_json: AsJson = False,
     record: Annotated[
         bool, typer.Option("--record/--no-record", help="Append the outcome to the ledger.")
     ] = True,
 ) -> None:
     """Check that hashing and seeded randomness still give the pinned answers."""
+    ledger = _ledger_path(ledger, home)
     results = run_selftest()
     report = report_dict(results)
     run_id: str | None = None
