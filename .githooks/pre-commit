@@ -1,0 +1,31 @@
+#!/bin/sh
+# Rejects commits on main, develop or a badly named branch, then runs format
+# and lint. Skip once with: git commit --no-verify
+
+branch=$(git symbolic-ref --short -q HEAD)
+
+if [ -n "$branch" ]; then
+  case "$branch" in
+    main | develop)
+      echo "pre-commit: do not commit on '$branch'; create a branch first (git switch -c feat/<name>)" >&2
+      exit 1
+      ;;
+  esac
+  pattern='^(feat|fix|docs|build|ci|chore|refactor|test|perf|release|hotfix)/[a-z0-9][a-z0-9.-]*$'
+  if [ "${#branch}" -gt 50 ] || ! printf '%s\n' "$branch" | grep -Eq "$pattern"; then
+    echo "pre-commit: branch '$branch' must match <type>/<lowercase-words-with-hyphens> and be at most 50 characters" >&2
+    exit 1
+  fi
+fi
+
+if ! command -v uv > /dev/null 2>&1; then
+  echo "pre-commit: uv not found, skipping format and lint" >&2
+  exit 0
+fi
+
+if ! uv run --frozen --quiet ruff format --check .; then
+  echo "pre-commit: formatting differs; run 'uv run ruff format .' and stage the result" >&2
+  exit 1
+fi
+uv run --frozen --quiet ruff check . || exit 1
+exit 0

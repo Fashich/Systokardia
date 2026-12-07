@@ -56,6 +56,14 @@ python scripts/check.py
 
 `scripts/check.py` runs the format check, lint, type check, and tests with coverage. It is the same gate CI uses.
 
+Enable the versioned git hooks once per clone:
+
+```
+git config core.hooksPath .githooks
+```
+
+`commit-msg` checks the Conventional Commits subject (at most 72 characters), `pre-commit` checks the branch name and runs format and lint, and `pre-push` runs the full gate. `--no-verify` skips them in an emergency; CI still enforces the gate. A personal hook can be chained by saving it as `.git/hooks/commit-msg.local`.
+
 ## Steps
 
 1. Branch: `git switch develop; git pull; git switch -c feat/<name>`.
