@@ -28,11 +28,12 @@ def record_runs(path: Path, count: int = 2) -> list[str]:
             ledger.append(
                 RunInput(
                     kind="ecg",
-                    config={"window": 256},
+                    run_kind="exploration",
+                    config={"window": 256 + index},
                     seed=7,
                     data_hash="ab" * 32,
                     result={"ok": True},
-                    hypothesis="H1" if index == 1 else None,
+                    family="h1" if index == 1 else None,
                 ),
                 now=MOMENT,
                 code_version="test",
@@ -65,7 +66,8 @@ def test_ledger_ls_lists_runs_in_a_table(tmp_path: Path) -> None:
     for run_id in ids:
         assert run_id in result.output
     assert "exploratory" in result.output
-    assert "registered" in result.output
+    assert "exploration" in result.output
+    assert "h1" in result.output
     assert "abababab" in result.output
 
 
@@ -91,7 +93,7 @@ def test_ledger_show_prints_every_field(tmp_path: Path) -> None:
     text = runner.invoke(app, ["ledger", "show", run_id, "--ledger", str(path)])
     assert text.exit_code == 0
     assert "record_hash" in text.output
-    assert "code_version  test" in text.output
+    assert any(line.split() == ["code_version", "test"] for line in text.output.splitlines())
     data = json.loads(
         runner.invoke(app, ["ledger", "show", run_id, "--ledger", str(path), "--json"]).output
     )
@@ -311,3 +313,40 @@ def test_ledger_check_counts_every_record_type(tmp_path: Path) -> None:
     assert "Ledger intact: 1 runs, 2 families, 2 registrations, hash chain verified." in (
         result.output
     )
+
+
+def test_ledger_ls_marks_repeated_trials(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    with Ledger(path) as ledger:
+        for _ in range(2):
+            ledger.append(
+                RunInput(
+                    kind="ecg",
+                    run_kind="exploration",
+                    config={"window": 256},
+                    seed=7,
+                    family="h1",
+                    result={"ok": True},
+                ),
+                now=MOMENT,
+                code_version="test",
+            )
+    data = json.loads(runner.invoke(app, ["ledger", "ls", "--ledger", str(path), "--json"]).output)
+    assert [(r["counted"], r["trial_index"]) for r in data] == [(True, 1), (False, 1)]
+    table = runner.invoke(app, ["ledger", "ls", "--ledger", str(path)]).output
+    assert "run kind" in table
+    assert "=1" in table
+
+
+def test_families_and_registrations_show_evaluation_fields(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    reg_id = register_samples(path, tmp_path)[0]
+    families = json.loads(
+        runner.invoke(app, ["ledger", "ls", "--families", "--ledger", str(path), "--json"]).output
+    )
+    assert families[0]["confirmatory_trials"] == 0
+    assert families[0]["evaluation_passes"] == 0
+    table = runner.invoke(app, ["ledger", "ls", "--families", "--ledger", str(path)]).output
+    assert "eval passes" in table
+    shown = runner.invoke(app, ["hypothesis", "show", reg_id, "--ledger", str(path)]).output
+    assert "post_hoc         False" in shown

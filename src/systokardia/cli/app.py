@@ -99,6 +99,13 @@ def _record_dict(record: RunRecord) -> dict[str, Any]:
     return record.model_dump()
 
 
+def _trial_label(record: RunRecord) -> str:
+    """Trial index of a run; a repeat of an earlier trial is marked with ``=``."""
+    if record.trial_index is None:
+        return "-"
+    return str(record.trial_index) if record.counted else f"={record.trial_index}"
+
+
 def _print_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
     table = Table(box=box.SIMPLE_HEAD, pad_edge=False)
     needed = 0
@@ -130,7 +137,16 @@ def _ledger_ls_families(ledger: Path, as_json: bool) -> None:
     if not summaries:
         typer.echo("No families registered.")
         return
-    headers = ("family", "created", "registrations", "latest", "trials", "status")
+    headers = (
+        "family",
+        "created",
+        "registrations",
+        "latest",
+        "trials",
+        "confirmatory",
+        "eval passes",
+        "status",
+    )
     rows = [
         (
             s.family_id,
@@ -138,6 +154,8 @@ def _ledger_ls_families(ledger: Path, as_json: bool) -> None:
             str(s.registrations),
             s.latest_registration,
             str(s.trials),
+            str(s.confirmatory_trials),
+            str(s.evaluation_passes),
             s.status,
         )
         for s in summaries
@@ -170,16 +188,29 @@ def ledger_ls(
     if not records:
         typer.echo("No runs recorded.")
         return
-    headers = ("run", "kind", "config", "data", "seed", "trials", "hypothesis", "status")
+    headers = (
+        "run",
+        "kind",
+        "run kind",
+        "family",
+        "config",
+        "data",
+        "seed",
+        "trial",
+        "trials",
+        "status",
+    )
     rows = [
         (
             r.run_id,
             r.kind,
+            r.run_kind,
+            r.family or "-",
             short_hash(r.config_hash),
             short_hash(r.data_hash) if r.data_hash else "-",
             str(r.seed),
+            _trial_label(r),
             str(r.trials),
-            r.hypothesis or "-",
             r.status,
         )
         for r in records
@@ -248,6 +279,7 @@ def hypothesis_register(
             "supersedes": registration.supersedes,
             "hypotheses": len(registration.hypotheses),
             "max_trials": registration.max_trials,
+            "post_hoc": registration.post_hoc,
             "content_hash": registration.content_hash,
             "record_hash": short_hash(registration.record_hash),
         }
@@ -308,6 +340,7 @@ def hypothesis_show(
             "created_at": r.created_at,
             "supersedes": r.supersedes,
             "max_trials": r.max_trials,
+            "post_hoc": r.post_hoc,
             "content_hash": r.content_hash,
             "record_hash": r.record_hash,
         }
@@ -386,6 +419,7 @@ def selftest(
             run_id = handle.append(
                 RunInput(
                     kind="selftest",
+                    run_kind="selftest",
                     config={"checks": [r.name for r in results]},
                     seed=SELFTEST_SEED,
                     result=report,

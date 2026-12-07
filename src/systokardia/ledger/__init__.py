@@ -1,6 +1,11 @@
 """Append-only reproducibility ledger."""
 
-from systokardia.ledger.models import UNCOUNTED_KINDS, RunInput, RunRecord
+from systokardia.ledger.models import (
+    COUNTED_RUN_KINDS,
+    UNCOUNTED_RUN_KINDS,
+    RunInput,
+    RunRecord,
+)
 from systokardia.ledger.provenance import current_code_version
 from systokardia.ledger.registration import (
     Analysis,
@@ -17,8 +22,9 @@ from systokardia.ledger.registration import (
 from systokardia.ledger.store import GENESIS_HASH, Ledger
 
 __all__ = [
+    "COUNTED_RUN_KINDS",
     "GENESIS_HASH",
-    "UNCOUNTED_KINDS",
+    "UNCOUNTED_RUN_KINDS",
     "Analysis",
     "DataScope",
     "Family",

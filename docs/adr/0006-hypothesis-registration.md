@@ -75,3 +75,15 @@ Before the first confirmatory run, the registration JSON is committed under `doc
 1. Conservative N (all counted trials) for DSR, as above.
 2. Holm across the two primary hypotheses, BH within families.
 3. Public timestamp through a GitHub issue plus a committed registration file.
+
+## Clarifications from implementation
+
+Decided by the owner on 2026-12-07 while building P1-01 and P1-02, so that this record and the code say the same thing. A registration is flagged `post_hoc` automatically when any `confirmatory` or `abandoned` run of the same family read the evaluation segment before the registration was recorded; the ledger derives the flag from the hash-chain order instead of storing it. The `supersedes` chain of a family is linear: the first registration supersedes nothing, every later registration must supersede the latest one of its family, and branching is refused. Families starting with `ka-` are reserved for `known_answer` runs: `hypothesis register` refuses them, a `known_answer` run must use a `ka-` family, and a `ka-` family holds only `known_answer` runs.
+
+Implementation notes for section 4, recorded here so the guardrail is not read differently later:
+
+- `confirmatory` and `abandoned` runs must name the latest registration of their family. `verify` runs may name a superseded one and never count.
+- A configuration is inside the grid when its keys are exactly the grid parameters and each value equals a listed value by canonical JSON, so `256` and `256.0` differ. A fixed setting is listed as a parameter with one value.
+- The data scope matches when the run's manifest hash equals the registration's `manifest_hash`.
+- One pass: a registration accepts each configuration once across `confirmatory` and `abandoned` runs. Reading the same triple again under a superseding registration adds no trial and is shown as an extra evaluation pass.
+- Runs recorded before ledger schema version 3 keep `record_version` 1 and are not rewritten. They are counted by the earlier rule (the `hypothesis` field as family, every run except `selftest`) and are not de-duplicated.

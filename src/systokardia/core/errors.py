@@ -17,3 +17,7 @@ class DataError(SystokardiaError):
 
 class LedgerError(SystokardiaError):
     """A ledger operation failed or the ledger failed an integrity check."""
+
+
+class GuardrailError(LedgerError):
+    """A run was refused by the evaluation guardrail of ADR 0006 section 4."""
