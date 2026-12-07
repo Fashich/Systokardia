@@ -10,8 +10,10 @@ from systokardia.core.hashing import (
     short_hash,
 )
 from systokardia.core.rng import RunRng
+from systokardia.core.selftest import CheckResult, run_selftest
 
 __all__ = [
+    "CheckResult",
     "Config",
     "ConfigError",
     "DataError",
@@ -21,6 +23,7 @@ __all__ = [
     "canonical_json",
     "config_hash",
     "file_hash",
+    "run_selftest",
     "sha256_hex",
     "short_hash",
 ]
