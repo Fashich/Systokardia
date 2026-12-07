@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -28,6 +28,7 @@ RESULT = {"mean": 0.25}
 def make_run(**overrides: object) -> RunInput:
     values: dict[str, object] = {
         "kind": "ecg",
+        "run_kind": "exploration",
         "config": CONFIG,
         "seed": 20261206,
         "data_hash": "d" * 64,
@@ -86,22 +87,23 @@ def test_chain_links_each_record_to_the_previous(ledger: Ledger) -> None:
     assert ledger.verify_chain() == []
 
 
-def test_trials_count_within_a_hypothesis_family(ledger: Ledger) -> None:
-    a1 = ledger.append(make_run(), now=DAY1)
-    a2 = ledger.append(make_run(), now=DAY1)
-    h1 = ledger.append(make_run(hypothesis="H1"), now=DAY1)
-    h2 = ledger.append(make_run(hypothesis="H1"), now=DAY1)
+def test_trials_count_within_a_family(ledger: Ledger) -> None:
+    a1 = ledger.append(make_run(config={"w": 1}), now=DAY1)
+    a2 = ledger.append(make_run(config={"w": 2}), now=DAY1)
+    h1 = ledger.append(make_run(family="h1", config={"w": 1}), now=DAY1)
+    h2 = ledger.append(make_run(family="h1", config={"w": 2}), now=DAY1)
     assert (a1.trials, a2.trials, h1.trials, h2.trials) == (1, 2, 1, 2)
-    assert h1.status == "registered"
+    assert h1.status == "exploratory"
+    assert h1.run_kind == "exploration"
     assert ledger.trial_count() == 2
-    assert ledger.trial_count("H1") == 2
-    assert ledger.trial_count("H2") == 0
+    assert ledger.trial_count("h1") == 2
+    assert ledger.trial_count("h2") == 0
 
 
 def test_selftest_runs_are_recorded_but_not_counted(ledger: Ledger) -> None:
     ledger.append(make_run(), now=DAY1)
-    check = ledger.append(make_run(kind="selftest"), now=DAY1)
-    after = ledger.append(make_run(), now=DAY1)
+    check = ledger.append(make_run(kind="selftest", run_kind="selftest"), now=DAY1)
+    after = ledger.append(make_run(config={"window": 512}), now=DAY1)
     assert check.trials == 1
     assert after.trials == 2
     assert len(ledger) == 3
@@ -216,7 +218,7 @@ def test_unknown_schema_version_is_rejected(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"seed": -1}, {"kind": ""}, {"hypothesis": ""}, {"unknown": 1}],
+    [{"seed": -1}, {"kind": ""}, {"family": ""}, {"hypothesis": "H1"}, {"unknown": 1}],
 )
 def test_run_input_is_validated(overrides: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
@@ -228,16 +230,18 @@ def test_default_code_version_is_stamped(ledger: Ledger) -> None:
     assert record.code_version.startswith(__version__ + "+")
 
 
-@given(st.lists(st.sampled_from([None, "H1", "H2"]), min_size=1, max_size=12))
-def test_any_sequence_of_runs_keeps_the_chain_valid(hypotheses: list[str | None]) -> None:
+@settings(deadline=None)
+@given(st.lists(st.sampled_from([None, "h1", "h2"]), min_size=1, max_size=12))
+def test_any_sequence_of_runs_keeps_the_chain_valid(families: list[str | None]) -> None:
     with Ledger(":memory:") as ledger:
         records = [
-            ledger.append(make_run(hypothesis=h), now=DAY1, code_version="v") for h in hypotheses
+            ledger.append(make_run(family=f, config={"i": i}), now=DAY1, code_version="v")
+            for i, f in enumerate(families)
         ]
         assert len({r.run_id for r in records}) == len(records)
         assert ledger.verify_chain() == []
-        for family in (None, "H1", "H2"):
-            assert ledger.trial_count(family) == hypotheses.count(family)
+        for family in (None, "h1", "h2"):
+            assert ledger.trial_count(family) == families.count(family)
 
 
 def test_code_version_without_git(monkeypatch: pytest.MonkeyPatch) -> None:

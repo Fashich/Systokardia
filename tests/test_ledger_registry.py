@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hypothesis import given, settings
@@ -28,13 +29,14 @@ UPDATES = {
 }
 
 
-def make_run(hypothesis: str | None = None, kind: str = "ecg") -> RunInput:
+def make_run(family: str | None = None, kind: str = "ecg", config: object = None) -> RunInput:
     return RunInput(
         kind=kind,
-        config={"window": 256},
+        run_kind="selftest" if kind == "selftest" else "exploration",
+        config={"window": 256} if config is None else config,
         seed=7,
         data_hash="d" * 64,
-        hypothesis=hypothesis,
+        family=family,
         result={"ok": True},
     )
 
@@ -80,7 +82,7 @@ def test_registration_ids_count_per_utc_day(
     ids = [
         ledger.register(make_registration(), now=DAY1).registration_id,
         ledger.register(make_registration(family="other"), now=DAY1).registration_id,
-        ledger.register(make_registration(), now=DAY2).registration_id,
+        ledger.register(make_registration(supersedes="reg-20261207-01"), now=DAY2).registration_id,
     ]
     assert ids == ["reg-20261207-01", "reg-20261207-02", "reg-20261208-01"]
     assert [f.family_id for f in ledger.list_families()] == ["test-family", "other"]
@@ -92,7 +94,7 @@ def test_a_day_holds_at_most_99_registrations(
     ledger.register(make_registration(), now=DAY1)
     monkeypatch.setattr(ledger_store, "MAX_REGISTRATIONS_PER_DAY", 1)
     with pytest.raises(LedgerError, match="at most 1 registrations per UTC day"):
-        ledger.register(make_registration(), now=DAY1)
+        ledger.register(make_registration(family="other"), now=DAY1)
     assert len(ledger.list_registrations()) == 1
 
 
@@ -330,7 +332,7 @@ PRAGMA user_version = 1;
 """
 
 
-def build_v1_ledger(path: Path, count: int) -> list[str]:
+def build_v1_ledger(path: Path, count: int, hypothesis: str | None = None) -> list[str]:
     """Write a version 1 ledger with ``count`` chained runs and return their record hashes."""
     raw = sqlite3.connect(path, isolation_level=None)
     hashes: list[str] = []
@@ -347,8 +349,8 @@ def build_v1_ledger(path: Path, count: int) -> list[str]:
                 "config_json": config_json,
                 "data_hash": None,
                 "seed": 7,
-                "hypothesis": None,
-                "status": "exploratory",
+                "hypothesis": hypothesis,
+                "status": "registered" if hypothesis else "exploratory",
                 "trials": index,
                 "code_version": "v1",
                 "result_hash": config_hash({"ok": True}),
@@ -388,10 +390,62 @@ def test_version_1_ledger_is_migrated_without_rewriting_runs(
         assert run.prev_hash == registration.record_hash
         assert run.run_id == "r-20261207-0004"
         assert ledger.verify_chain() == []
-    assert _user_version(path) == ledger_store.SCHEMA_VERSION == 2
+    assert _user_version(path) == ledger_store.SCHEMA_VERSION == 3
     with Ledger(path) as reopened:
         assert len(reopened) == 4
         assert reopened.verify_chain() == []
+
+
+def build_v2_ledger(path: Path, count: int, hypothesis: str | None = None) -> list[str]:
+    """Write a version 2 ledger (P1-01 schema) holding ``count`` legacy runs."""
+    hashes = build_v1_ledger(path, count, hypothesis)
+    raw = sqlite3.connect(path, isolation_level=None)
+    try:
+        raw.executescript(
+            "BEGIN;"
+            + ledger_store._SCHEMA_V2
+            + ledger_store._BACKFILL_CHAIN
+            + "PRAGMA user_version = 2;COMMIT;"
+        )
+    finally:
+        raw.close()
+    return hashes
+
+
+@pytest.mark.parametrize("builder", [build_v1_ledger, build_v2_ledger])
+def test_legacy_runs_keep_their_hashes_and_their_counts(tmp_path: Path, builder: Any) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    hashes = builder(path, 2, "legacy-fam")
+    with Ledger(path) as ledger:
+        legacy = ledger.list_runs()
+        assert [r.record_hash for r in legacy] == hashes
+        assert [r.record_version for r in legacy] == [1, 1]
+        assert legacy[1].family == "legacy-fam"
+        assert legacy[1].hypothesis == "legacy-fam"
+        assert legacy[1].run_kind == "exploration"
+        assert (legacy[1].counted, legacy[1].trial_index) == (True, 2)
+        assert ledger.trial_count("legacy-fam") == 2
+        new = ledger.append(
+            make_run("legacy-fam", config={"window": 512}), now=DAY1, code_version="v"
+        )
+        assert (new.record_version, new.trial_index, new.trials) == (2, 3, 3)
+        assert new.hypothesis is None
+        assert ledger.verify_chain() == []
+    assert _user_version(path) == 3
+
+
+def test_legacy_selftest_runs_read_as_uncounted(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    build_v1_ledger(path, 1)
+    raw = sqlite3.connect(path, isolation_level=None)
+    try:
+        raw.execute("DROP TRIGGER runs_no_update")
+        raw.execute("UPDATE runs SET kind = 'selftest'")
+    finally:
+        raw.close()
+    with Ledger(path) as ledger:
+        record = ledger.list_runs()[0]
+    assert (record.run_kind, record.counted, record.trial_index) == ("selftest", False, None)
 
 
 def test_empty_version_1_ledger_is_migrated(tmp_path: Path) -> None:
@@ -435,17 +489,20 @@ OPERATIONS = st.lists(
 def test_any_interleaving_keeps_one_valid_append_only_chain(operations: list[str]) -> None:
     with Ledger(":memory:") as ledger:
         latest: dict[str, str] = {}
-        for op in operations:
+        for index, op in enumerate(operations):
             if op in ("run", "selftest"):
                 kind = "ecg" if op == "run" else op
-                ledger.append(make_run("fam-a", kind=kind), now=DAY1, code_version="v")
-            elif op == "amend-a" and "fam-a" in latest:
-                latest["fam-a"] = ledger.register(
-                    registration_for("fam-a", latest["fam-a"]), now=DAY1
+                ledger.append(
+                    make_run("fam-a", kind=kind, config={"i": index}), now=DAY1, code_version="v"
+                )
+            elif op == "amend-a" and "fam-a" not in latest:
+                continue
+            else:
+                # The supersedes chain stays linear: always amend the latest registration.
+                family = "fam-b" if op == "register-b" else "fam-a"
+                latest[family] = ledger.register(
+                    registration_for(family, latest.get(family)), now=DAY1
                 ).registration_id
-            elif op != "amend-a":
-                family = "fam-a" if op == "register-a" else "fam-b"
-                latest[family] = ledger.register(registration_for(family), now=DAY1).registration_id
         assert ledger.verify_chain() == []
         assert sorted(f.family_id for f in ledger.list_families()) == sorted(latest)
         conn = ledger._conn

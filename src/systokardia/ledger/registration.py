@@ -1,8 +1,9 @@
-"""Hypothesis families and pre-registration records. See ADR 0006 sections 1, 3 and 6."""
+"""Hypothesis families and pre-registration records. See ADR 0006 sections 1, 3, 4 and 6."""
 
 from __future__ import annotations
 
 import itertools
+import json
 import math
 from collections.abc import Iterator
 from datetime import date
@@ -24,6 +25,8 @@ from systokardia.core.hashing import canonical_json, config_hash
 
 #: Family id rule from ADR 0006 section 1: lowercase letters, digits and hyphens, 1 to 40 long.
 FAMILY_PATTERN = r"^[a-z0-9-]{1,40}$"
+#: Families with this prefix hold known-answer checks and are never registered.
+KNOWN_ANSWER_PREFIX = "ka-"
 #: Registration id rule from ADR 0006 section 3: ``reg-YYYYMMDD-NN``.
 REGISTRATION_ID_PATTERN = r"^reg-[0-9]{8}-[0-9]{2}$"
 
@@ -83,6 +86,27 @@ class Grid(BaseModel):
     def max_trials(self) -> int:
         """Number of configurations in the grid: the product of the value counts."""
         return math.prod(len(values) for values in self.parameters.values())
+
+    def problem_with(self, config: Any) -> str | None:
+        """Return why ``config`` is not one configuration of this grid, or ``None`` if it is.
+
+        Values are compared by canonical JSON, so ``256`` and ``256.0`` are different values.
+        """
+        data = json.loads(canonical_json(config))
+        if not isinstance(data, dict):
+            return "configuration must be an object"
+        missing = sorted(set(self.parameters) - set(data))
+        if missing:
+            return f"configuration is missing parameters: {', '.join(missing)}"
+        extra = sorted(set(data) - set(self.parameters))
+        if extra:
+            return f"configuration has parameters outside the grid: {', '.join(extra)}"
+        for name in sorted(self.parameters):
+            allowed = {canonical_json(v) for v in self.parameters[name]}
+            value = canonical_json(data[name])
+            if value not in allowed:
+                return f"{name}={value} is not in the grid"
+        return None
 
     def configurations(self) -> Iterator[dict[str, GridValue]]:
         """Yield every configuration, parameters in name order, values in the stated order."""
@@ -155,6 +179,10 @@ class RegistrationInput(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
+        if self.family.startswith(KNOWN_ANSWER_PREFIX):
+            raise ValueError(
+                f"families starting with {KNOWN_ANSWER_PREFIX} are reserved for known-answer checks"
+            )
         _require_unique(tuple(h.id for h in self.hypotheses), "hypothesis ids")
         derived = self.grid.max_trials
         if self.max_trials is not None and self.max_trials != derived:
@@ -186,6 +214,9 @@ class Registration(BaseModel):
     analysis: Analysis
     max_trials: int
     content_hash: str
+    #: Derived, not stored: true when the family's evaluation segment was read before this
+    #: registration was recorded (ADR 0006 section 6).
+    post_hoc: bool
     prev_hash: str
     record_hash: str
 
@@ -211,6 +242,8 @@ class FamilySummary(BaseModel):
     registrations: int
     latest_registration: str
     trials: int
+    confirmatory_trials: int
+    evaluation_passes: int
     status: FamilyStatus
 
 

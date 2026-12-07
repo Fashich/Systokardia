@@ -16,9 +16,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from systokardia.core.errors import LedgerError
+from systokardia.core.errors import GuardrailError, LedgerError
 from systokardia.core.hashing import canonical_json, config_hash, sha256_hex
-from systokardia.ledger.models import UNCOUNTED_KINDS, RunInput, RunRecord
+from systokardia.ledger.models import COUNTED_RUN_KINDS, RECORD_VERSION, RunInput, RunRecord
 from systokardia.ledger.provenance import current_code_version
 from systokardia.ledger.registration import (
     Family,
@@ -28,7 +28,7 @@ from systokardia.ledger.registration import (
 )
 
 GENESIS_HASH = "0" * 64
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 #: The registration id keeps two digits for the per-day sequence (ADR 0006 section 3).
 MAX_REGISTRATIONS_PER_DAY = 99
 _MEMORY = ":memory:"
@@ -111,16 +111,55 @@ WHERE run_id NOT IN (SELECT record_id FROM chain WHERE record_type = 'run')
 ORDER BY seq;
 """
 
+# Version 3 gives runs a family, a run kind and a trial index (ADR 0006 sections 2 and 9).
+# Columns are added, never filled in for old rows: those keep ``record_version`` 1.
+_SCHEMA_V3 = """
+ALTER TABLE runs ADD COLUMN record_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE runs ADD COLUMN run_kind TEXT;
+ALTER TABLE runs ADD COLUMN family TEXT;
+ALTER TABLE runs ADD COLUMN registration_id TEXT;
+ALTER TABLE runs ADD COLUMN segment TEXT;
+ALTER TABLE runs ADD COLUMN manifest_hash TEXT;
+ALTER TABLE runs ADD COLUMN reason TEXT;
+ALTER TABLE runs ADD COLUMN statistic REAL;
+ALTER TABLE runs ADD COLUMN returns_hash TEXT;
+ALTER TABLE runs ADD COLUMN counted INTEGER;
+ALTER TABLE runs ADD COLUMN trial_index INTEGER;
+CREATE UNIQUE INDEX IF NOT EXISTS runs_trial_identity
+ON runs (COALESCE(family, ''), config_hash, COALESCE(data_hash, '')) WHERE counted = 1;
+CREATE INDEX IF NOT EXISTS runs_family ON runs (family);
+CREATE INDEX IF NOT EXISTS runs_registration ON runs (registration_id);
+"""
+
+# Each step takes a ledger from the previous schema version to the next one.
+_MIGRATIONS: tuple[tuple[int, str], ...] = (
+    (1, "_SCHEMA_V1"),
+    (2, "_SCHEMA_V2"),
+    (2, "_BACKFILL_CHAIN"),
+    (3, "_SCHEMA_V3"),
+)
+
 _COLUMN_NAMES = (
     "run_id",
+    "record_version",
     "kind",
+    "run_kind",
     "created_at",
     "config_hash",
     "config_json",
     "data_hash",
     "seed",
+    "family",
+    "registration_id",
+    "segment",
+    "manifest_hash",
+    "reason",
+    "statistic",
+    "returns_hash",
     "hypothesis",
     "status",
+    "counted",
+    "trial_index",
     "trials",
     "code_version",
     "result_hash",
@@ -132,15 +171,41 @@ _COLUMNS = ", ".join(_COLUMN_NAMES)
 
 # Every statement below is assembled from the module constants above, never from caller input.
 _MARKS = ",".join("?" for _ in _COLUMN_NAMES)
-_UNCOUNTED_MARKS = ",".join("?" for _ in UNCOUNTED_KINDS)
 _SQL_INSERT = f"INSERT INTO runs ({_COLUMNS}) VALUES ({_MARKS})"  # noqa: S608
 _SQL_GET = f"SELECT {_COLUMNS} FROM runs WHERE run_id = ?"  # noqa: S608
 _SQL_LIST = f"SELECT {_COLUMNS} FROM runs ORDER BY seq"  # noqa: S608
 _SQL_LIST_NEWEST = f"SELECT {_COLUMNS} FROM runs ORDER BY seq DESC LIMIT ?"  # noqa: S608
 _SQL_VERIFY = f"SELECT seq, {_COLUMNS} FROM runs ORDER BY seq"  # noqa: S608
-_SQL_FAMILY_COUNT = (
-    f"SELECT COUNT(*) FROM runs WHERE hypothesis IS ? AND kind NOT IN ({_UNCOUNTED_MARKS})"  # noqa: S608
+# Record version 1 runs predate run kinds: their family was the ``hypothesis`` field and every
+# run except ``selftest`` counted, without the triple de-duplication of ADR 0006.
+_SQL_FAMILY_COUNT = """
+SELECT COUNT(*) FROM runs WHERE
+  (record_version >= 2 AND counted = 1 AND family IS :family
+   AND (:run_kind IS NULL OR run_kind = :run_kind))
+  OR (record_version = 1 AND hypothesis IS :family AND kind <> 'selftest'
+      AND (:run_kind IS NULL OR :run_kind = 'exploration'))
+"""
+_SQL_TRIAL_LOOKUP = """
+SELECT trial_index FROM runs
+WHERE record_version >= 2 AND counted = 1 AND family IS ? AND config_hash = ? AND data_hash IS ?
+"""
+_EVALUATION_READ = "segment = 'evaluation' AND run_kind IN ('confirmatory', 'abandoned')"
+_SQL_PASS_TAKEN = (
+    "SELECT 1 FROM runs WHERE registration_id = ? AND config_hash = ? "  # noqa: S608
+    f"AND {_EVALUATION_READ} LIMIT 1"
 )
+_SQL_EVALUATION_PASSES = (
+    "SELECT COUNT(DISTINCT registration_id) FROM runs WHERE family = ? "  # noqa: S608
+    f"AND {_EVALUATION_READ}"
+)
+_SQL_POST_HOC = """
+SELECT EXISTS (
+  SELECT 1 FROM runs r JOIN chain c ON c.record_type = 'run' AND c.record_id = r.run_id
+  WHERE r.family = ? AND r.segment = 'evaluation' AND r.run_kind IN ('confirmatory', 'abandoned')
+    AND c.pos < (SELECT pos FROM chain WHERE record_type = 'registration' AND record_id = ?)
+)
+"""
+_SQL_HEAD = "SELECT registration_id FROM registrations WHERE family = ? ORDER BY seq DESC LIMIT 1"
 _SQL_LAST_HASH = "SELECT record_hash FROM chain ORDER BY pos DESC LIMIT 1"
 _SQL_LINK = "INSERT INTO chain (record_type, record_id, record_hash) VALUES (?, ?, ?)"
 
@@ -179,7 +244,29 @@ GROUP BY f.seq ORDER BY f.seq
 
 
 def _record_body(row: dict[str, Any]) -> dict[str, Any]:
-    """Return the fields covered by ``record_hash``."""
+    """Return the fields of a run covered by ``record_hash``, by record version."""
+    if row.get("record_version") in (None, 1):
+        return _record_body_v1(row)
+    body = _record_body_v1(row)
+    del body["hypothesis"]
+    body.update(
+        record_version=row["record_version"],
+        run_kind=row["run_kind"],
+        family=row["family"],
+        registration_id=row["registration_id"],
+        segment=row["segment"],
+        manifest_hash=row["manifest_hash"],
+        reason=row["reason"],
+        statistic=row["statistic"],
+        returns_hash=row["returns_hash"],
+        counted=bool(row["counted"]),
+        trial_index=row["trial_index"],
+    )
+    return body
+
+
+def _record_body_v1(row: dict[str, Any]) -> dict[str, Any]:
+    """Record version 1 layout, kept unchanged so old records still verify."""
     return {
         "run_id": row["run_id"],
         "kind": row["kind"],
@@ -223,8 +310,9 @@ def _registration_body(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _to_registration(row: sqlite3.Row) -> Registration:
+def _to_registration(row: sqlite3.Row, post_hoc: bool) -> Registration:
     data = dict(row)
+    data["post_hoc"] = post_hoc
     try:
         content = RegistrationInput.model_validate_json(data.pop("content_json"))
     except ValidationError as exc:
@@ -244,7 +332,30 @@ def _to_registration(row: sqlite3.Row) -> Registration:
 def _to_record(row: sqlite3.Row) -> RunRecord:
     data = dict(row)
     data["metrics"] = json.loads(data.pop("metrics_json"))
+    if data["record_version"] == 1:
+        # Report version 1 runs by the rule they were written under; nothing is rewritten.
+        counted = data["kind"] != "selftest"
+        data["family"] = data["hypothesis"]
+        data["run_kind"] = "exploration" if counted else "selftest"
+        data["trial_index"] = data["trials"] if counted else None
+        data["counted"] = counted
+    else:
+        data["counted"] = bool(data["counted"])
     return RunRecord(**data)
+
+
+def _statements(script: str) -> list[str]:
+    """Split a SQL script into complete statements, keeping trigger bodies whole."""
+    statements: list[str] = []
+    buffer = ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            statements.append(buffer)
+            buffer = ""
+    if buffer.strip():
+        statements.append(buffer)
+    return statements
 
 
 class Ledger:
@@ -268,21 +379,32 @@ class Ledger:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA busy_timeout = 5000")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, SCHEMA_VERSION):
+            if version not in range(SCHEMA_VERSION + 1):
                 raise LedgerError(f"unsupported ledger schema version {version}")
             if version != SCHEMA_VERSION:
-                # Creation and migration from version 1 run as one transaction: all or nothing.
-                conn.executescript(
-                    "BEGIN IMMEDIATE;"
-                    + _SCHEMA_V1
-                    + _SCHEMA_V2
-                    + _BACKFILL_CHAIN
-                    + f"PRAGMA user_version = {SCHEMA_VERSION};COMMIT;"
-                )
+                self._migrate()
         except Exception as exc:
             conn.close()
             if isinstance(exc, sqlite3.DatabaseError):
                 raise LedgerError(f"{path} is not a usable ledger: {exc}") from exc
+            raise
+
+    def _migrate(self) -> None:
+        """Create or upgrade the schema in one transaction: all steps or none."""
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            # Read again under the lock: another process may have migrated in the meantime.
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            for target, name in _MIGRATIONS:
+                if version < target:
+                    # Looked up by name at call time, so a test can swap a script.
+                    for statement in _statements(globals()[name]):
+                        conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
             raise
 
     def __enter__(self) -> Ledger:
@@ -303,11 +425,46 @@ class Ledger:
     def __len__(self) -> int:
         return int(self._conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
 
-    def _family_count(self, hypothesis: str | None) -> int:
+    def _family_count(self, family: str | None, run_kind: str | None = None) -> int:
         row = self._conn.execute(
-            _SQL_FAMILY_COUNT, (hypothesis, *sorted(UNCOUNTED_KINDS))
+            _SQL_FAMILY_COUNT, {"family": family, "run_kind": run_kind}
         ).fetchone()
         return int(row[0])
+
+    def _registration(self, row: sqlite3.Row) -> Registration:
+        post_hoc = self._conn.execute(
+            _SQL_POST_HOC, (row["family"], row["registration_id"])
+        ).fetchone()[0]
+        return _to_registration(row, bool(post_hoc))
+
+    def _check_registration(self, run: RunInput, family: str | None, created_at: str) -> str:
+        """Apply the evaluation guardrail and return the run's family (ADR 0006 section 4)."""
+        reg_id = run.registration_id
+        row = self._conn.execute(_SQL_REG_GET, (reg_id,)).fetchone()
+        if row is None:
+            raise GuardrailError(f"unknown registration {reg_id}")
+        registration = _to_registration(row, post_hoc=False)
+        if family is not None and family != registration.family:
+            raise GuardrailError(
+                f"registration {reg_id} belongs to family {registration.family}, not {family}"
+            )
+        if registration.created_at > created_at:
+            raise GuardrailError(f"registration {reg_id} was registered after this run")
+        if run.run_kind != "verify":
+            head = self._conn.execute(_SQL_HEAD, (registration.family,)).fetchone()[0]
+            if head != reg_id:
+                raise GuardrailError(
+                    f"registration {reg_id} is superseded; the latest one is {head}"
+                )
+        if run.segment == "evaluation":
+            if run.manifest_hash != registration.data_scope.manifest_hash:
+                raise GuardrailError(
+                    f"manifest hash does not match the data scope of registration {reg_id}"
+                )
+            problem = registration.grid.problem_with(run.config)
+            if problem is not None:
+                raise GuardrailError(f"{problem} (registration {reg_id})")
+        return registration.family
 
     def _last_hash(self) -> str:
         row = self._conn.execute(_SQL_LAST_HASH).fetchone()
@@ -316,9 +473,13 @@ class Ledger:
     def _link(self, record_type: str, record_id: str, record_hash: str) -> None:
         self._conn.execute(_SQL_LINK, (record_type, record_id, record_hash))
 
-    def trial_count(self, hypothesis: str | None = None) -> int:
-        """Number of counted runs recorded under ``hypothesis`` (``None`` is its own family)."""
-        return self._family_count(hypothesis)
+    def trial_count(self, family: str | None = None, *, run_kind: str | None = None) -> int:
+        """Number of trials in ``family`` (``None`` is its own family).
+
+        A trial is a distinct (family, config hash, data hash) triple of a counted run kind
+        (ADR 0006 section 2). With ``run_kind``, only trials first recorded by that kind.
+        """
+        return self._family_count(family, run_kind)
 
     def append(
         self,
@@ -329,20 +490,33 @@ class Ledger:
     ) -> RunRecord:
         """Record one run and return the stored record.
 
-        The ledger assigns the run id, the trial count, the status, and the hash chain fields
-        inside one immediate transaction, so concurrent writers cannot collide.
+        The ledger assigns the run id, the trial index and count, the status, and the hash chain
+        fields inside one immediate transaction, so concurrent writers cannot collide. A run that
+        names a registration passes the evaluation guardrail first.
+
+        Raises:
+            GuardrailError: if the registration checks of ADR 0006 section 4 fail.
         """
         moment = (now or datetime.now(UTC)).astimezone(UTC)
+        created_at = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
         config_json = canonical_json(run.config)
         fields: dict[str, Any] = {
+            "record_version": RECORD_VERSION,
             "kind": run.kind,
-            "created_at": moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "run_kind": run.run_kind,
+            "created_at": created_at,
             "config_hash": sha256_hex(config_json.encode("ascii")),
             "config_json": config_json,
             "data_hash": run.data_hash,
             "seed": run.seed,
-            "hypothesis": run.hypothesis,
-            "status": "registered" if run.hypothesis else "exploratory",
+            "registration_id": run.registration_id,
+            "segment": run.segment,
+            "manifest_hash": run.manifest_hash,
+            "reason": run.reason,
+            "statistic": run.statistic,
+            "returns_hash": run.returns_hash,
+            "hypothesis": None,
+            "status": "registered" if run.registration_id else "exploratory",
             "code_version": code_version if code_version is not None else current_code_version(),
             "result_hash": config_hash(run.result),
             "metrics_json": canonical_json(run.metrics),
@@ -350,12 +524,36 @@ class Ledger:
         day = moment.strftime("%Y%m%d")
         self._conn.execute("BEGIN IMMEDIATE")
         try:
+            family = run.family
+            if run.registration_id is not None:
+                family = self._check_registration(run, family, created_at)
+                if (
+                    run.run_kind in ("confirmatory", "abandoned")
+                    and self._conn.execute(
+                        _SQL_PASS_TAKEN, (run.registration_id, fields["config_hash"])
+                    ).fetchone()
+                ):
+                    raise GuardrailError(
+                        f"registration {run.registration_id} already evaluated this "
+                        "configuration; a second pass needs a superseding registration"
+                    )
+            fields["family"] = family
             today = self._conn.execute(
                 "SELECT COUNT(*) FROM runs WHERE run_id LIKE ?", (f"r-{day}-%",)
             ).fetchone()[0]
-            prior = self._family_count(run.hypothesis)
+            prior = self._family_count(family)
+            existing = None
+            if run.run_kind in COUNTED_RUN_KINDS:
+                existing = self._conn.execute(
+                    _SQL_TRIAL_LOOKUP, (family, fields["config_hash"], run.data_hash)
+                ).fetchone()
+            fields["counted"] = run.run_kind in COUNTED_RUN_KINDS and existing is None
+            if fields["counted"]:
+                fields["trial_index"] = fields["trials"] = prior + 1
+            else:
+                fields["trial_index"] = existing[0] if existing else None
+                fields["trials"] = prior
             fields["run_id"] = f"r-{day}-{today + 1:04d}"
-            fields["trials"] = prior if run.kind in UNCOUNTED_KINDS else prior + 1
             fields["prev_hash"] = self._last_hash()
             fields["record_hash"] = config_hash(_record_body(fields))
             self._conn.execute(_SQL_INSERT, tuple(fields[name] for name in _COLUMN_NAMES))
@@ -391,12 +589,13 @@ class Ledger:
         """Record a pre-registration and return the stored record.
 
         The ledger assigns the registration id and the time, derives ``max_trials`` from the
-        grid, and creates the family record the first time a family is registered. A
-        ``supersedes`` value must name an existing registration of the same family.
+        grid, and creates the family record the first time a family is registered. The
+        supersedes chain of a family is linear: the first registration supersedes nothing and
+        every later one supersedes the latest.
 
         Raises:
-            LedgerError: if ``supersedes`` is unknown or belongs to another family, or the
-                per-day registration limit is reached.
+            LedgerError: if ``supersedes`` is unknown, belongs to another family or is not the
+                latest registration of the family, or the per-day limit is reached.
         """
         moment = (now or datetime.now(UTC)).astimezone(UTC)
         created_at = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -417,6 +616,12 @@ class Ledger:
                         f"registration {registration.supersedes} belongs to family "
                         f"{target[0]}, not {family}"
                     )
+            head = self._conn.execute(_SQL_HEAD, (family,)).fetchone()
+            if head is not None and registration.supersedes != head[0]:
+                raise LedgerError(
+                    f"family {family} already has registrations; a new registration "
+                    f"must supersede {head[0]}, the latest one"
+                )
             today = self._conn.execute(
                 "SELECT COUNT(*) FROM registrations WHERE registration_id LIKE ?",
                 (f"reg-{day}-%",),
@@ -465,7 +670,7 @@ class Ledger:
         row = self._conn.execute(_SQL_REG_GET, (registration_id,)).fetchone()
         if row is None:
             raise LedgerError(f"no registration with id {registration_id}")
-        return _to_registration(row)
+        return self._registration(row)
 
     def list_registrations(self, family: str | None = None) -> list[Registration]:
         """Return registrations in the order they were recorded, optionally for one family."""
@@ -473,7 +678,7 @@ class Ledger:
             rows = self._conn.execute(_SQL_REG_LIST).fetchall()
         else:
             rows = self._conn.execute(_SQL_REG_LIST_FAMILY, (family,)).fetchall()
-        return [_to_registration(row) for row in rows]
+        return [self._registration(row) for row in rows]
 
     def list_families(self) -> list[Family]:
         """Return family records in the order they were created."""
@@ -492,6 +697,10 @@ class Ledger:
                 registrations=row["registrations"],
                 latest_registration=row["latest"] or "-",
                 trials=self.trial_count(row["family_id"]),
+                confirmatory_trials=self.trial_count(row["family_id"], run_kind="confirmatory"),
+                evaluation_passes=self._conn.execute(
+                    _SQL_EVALUATION_PASSES, (row["family_id"],)
+                ).fetchone()[0],
                 status="unreported",
             )
             for row in self._conn.execute(_SQL_FAMILY_SUMMARY).fetchall()

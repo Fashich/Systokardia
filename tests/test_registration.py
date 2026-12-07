@@ -123,7 +123,7 @@ def test_content_excludes_the_stated_max_trials(make_registration: MakeRegistrat
 
 @pytest.mark.parametrize(
     "family",
-    ["h1-duration-variability", "h2-regularity-breaks", "a", "0", "x" * 40, "ka-test"],
+    ["h1-duration-variability", "h2-regularity-breaks", "a", "0", "x" * 40],
 )
 def test_family_slug_accepts(make_registration: MakeRegistration, family: str) -> None:
     assert make_registration(family=family).family == family
@@ -133,6 +133,15 @@ def test_family_slug_accepts(make_registration: MakeRegistration, family: str) -
 def test_family_slug_rejects(registration_data: RegistrationData, family: str) -> None:
     registration_data["family"] = family
     with pytest.raises(ValidationError, match="family"):
+        validate(registration_data)
+
+
+@pytest.mark.parametrize("family", ["ka-", "ka-hashing", "ka-h1"])
+def test_known_answer_families_cannot_be_registered(
+    registration_data: RegistrationData, family: str
+) -> None:
+    registration_data["family"] = family
+    with pytest.raises(ValidationError, match="reserved for known-answer checks"):
         validate(registration_data)
 
 
