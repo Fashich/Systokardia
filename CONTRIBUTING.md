@@ -61,7 +61,7 @@ python scripts/check.py
 1. Branch: `git switch develop; git pull; git switch -c feat/<name>`.
 2. Commit atomically. The `commit-msg` hook checks the message; the `pre-commit` hook rejects commits on branches that do not match the naming pattern, including `main` and `develop`.
 3. Push and open a pull request into `develop`. The PR title follows Conventional Commits.
-4. Run `python scripts/check.py` before pushing and note the result in the PR. CI runs the same steps once it is enabled.
+4. Run `python scripts/check.py` before pushing. CI runs the same steps on Windows and Linux, with Python 3.12 and 3.13, and every check must be green before merge.
 5. Self-review the diff, then merge: rebase-and-merge for atomic commits, squash for noisy branches. Delete the branch.
 6. Release: cut `release/vX.Y.Z` from `develop`, allow only fixes, docs, and version bumps, open a PR into `main` (merge commit), tag `vX.Y.Z`, merge back into `develop`.
 7. Hotfix: branch from `main`, PR into `main`, tag a patch version, merge into `develop`.
