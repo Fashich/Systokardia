@@ -33,6 +33,8 @@ Read the terms in ADR 0004 before using this source. Not legal advice.
 | Fetching | `systokardia data fetch --provider binance-vision --symbol <S> --month <yyyy-mm>`: sequential, at most one request per second, backoff on errors and on HTTP 429 with `Retry-After` honoured, stop on HTTP 418, descriptive User-Agent, each file fetched once |
 | File format | One CSV per zip, eight columns: aggregate trade id, price, quantity, first trade id, last trade id, timestamp, buyer was maker, best price match. A header row is accepted when present. Timestamps are in milliseconds before 2025 and in microseconds from 2025-01-01 (binance-public-data README); the unit is detected per file |
 
+Known limit, accepted for P1-04: `data fetch` reads a month in batches, but then holds the whole month in memory to normalize it, compute the content hash and write the Parquet file. A month of a heavily traded pair can need several GB of RAM. Fetch small pairs first and watch memory. Hashing and writing in chunks is a follow-up, to be decided after the memory of a real fetch is measured.
+
 ## Checklist before adding a source
 
 1. Read the provider terms of use, including rules on automated access and redistribution.

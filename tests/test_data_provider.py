@@ -51,7 +51,7 @@ class MemoryDataset:
             symbol="TESTUSDT",
             period="2024-01",
             terms=TEST_TERMS,
-            access_date="2026-12-08",
+            accessed_at="2026-12-08T08:15:30Z",
             sources=(SourceFile(name="memory.csv", url="memory://test", sha256="b" * 64),),
             details={"note": "test input"},
         )
@@ -149,6 +149,7 @@ def test_store_records_provenance_in_the_ledger(tmp_path: Path) -> None:
     assert record.row_count == 3
     assert record.source_hashes == {"memory.csv": "b" * 64}
     assert record.provenance["terms"]["version"] == "0.1"
+    assert record.provenance["accessed_at"] == "2026-12-08T08:15:30Z"
     assert record.provenance["access_date"] == "2026-12-08"
     assert record.provenance["details"] == {"note": "test input"}
     assert record.provenance["sources"][0]["url"] == "memory://test"
@@ -163,14 +164,14 @@ def test_store_refuses_an_empty_dataset(tmp_path: Path) -> None:
 
 
 def test_meta_checks_names_and_dates() -> None:
-    with pytest.raises(ValueError, match="access_date"):
+    with pytest.raises(ValueError, match="accessed_at"):
         DatasetMeta(
             provider="memory",
             dataset="aggtrades",
             symbol="TESTUSDT",
             period="2024-01",
             terms=TEST_TERMS,
-            access_date="yesterday",
+            accessed_at="2026-12-08",
             sources=(),
         )
     with pytest.raises(ValueError, match="sha256"):
@@ -232,3 +233,20 @@ def test_core_ledger_and_data_package_never_import_the_provider_modules() -> Non
                 i.startswith(("systokardia.data.fetch", "systokardia.data.binance_vision"))
                 for i in imports
             ), name
+
+
+def test_fetch_time_is_provenance_not_identity(tmp_path: Path) -> None:
+    home = DataHome.resolve(tmp_path / "home")
+    first = MemoryProvider([batch([1, 2])]).open("TESTUSDT", "2024-01")
+    later = MemoryDataset([batch([1, 2])])
+    later.meta = first.meta.model_copy(update={"accessed_at": "2026-12-09T10:00:00Z"})
+    with Ledger(tmp_path / "ledger.sqlite") as ledger:
+        a = store_provider_dataset(home, ledger, first, now=NOW)
+        home.parquet_path("memory", "TESTUSDT", "aggtrades", "2024-01").chmod(0o600)
+        home.parquet_path("memory", "TESTUSDT", "aggtrades", "2024-01").unlink()
+        b = store_provider_dataset(home, ledger, later, now=NOW)
+    assert a.content_hash == b.content_hash
+    assert (a.provenance["accessed_at"], b.provenance["accessed_at"]) == (
+        "2026-12-08T08:15:30Z",
+        "2026-12-09T10:00:00Z",
+    )

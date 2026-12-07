@@ -318,7 +318,7 @@ def test_open_downloads_verifies_and_describes_the_file(tmp_path: Path) -> None:
         SYMBOL,
         PERIOD,
     )
-    assert meta.access_date == datetime.now(UTC).date().isoformat()
+    assert meta.access_date == meta.accessed_at[:10] == datetime.now(UTC).date().isoformat()
     assert meta.terms == TERMS
     assert [(s.name, s.url, s.sha256) for s in meta.sources] == [(ZIP_NAME, ZIP_URL, digest)]
     assert meta.details["time_unit"] == "us"
@@ -327,6 +327,7 @@ def test_open_downloads_verifies_and_describes_the_file(tmp_path: Path) -> None:
     provenance = meta.provenance()
     assert provenance["terms"]["version"] == "1.0"
     assert provenance["access_date"] == meta.access_date
+    assert provenance["accessed_at"] == meta.accessed_at
     raw = home.raw_path(PROVIDER_NAME, SYMBOL, DATASET, ZIP_NAME)
     assert raw.read_bytes() == data
     checksum = raw.with_name(ZIP_NAME + ".CHECKSUM")
@@ -346,7 +347,7 @@ def test_a_cached_file_is_not_fetched_again(tmp_path: Path) -> None:
     assert transport.urls == [ZIP_URL + ".CHECKSUM", ZIP_URL]
 
 
-def test_access_date_is_the_download_date(tmp_path: Path) -> None:
+def test_access_time_is_the_fetch_time(tmp_path: Path) -> None:
     transport = FakeTransport()
     serve(transport, make_zip(make_csv()))
     provider, home = provider_for(tmp_path, transport)
@@ -354,7 +355,8 @@ def test_access_date_is_the_download_date(tmp_path: Path) -> None:
     raw = home.raw_path(PROVIDER_NAME, SYMBOL, DATASET, ZIP_NAME)
     downloaded = datetime(2026, 12, 8, 23, 30, tzinfo=UTC).timestamp()
     os.utime(raw, (downloaded, downloaded))
-    assert provider.open(SYMBOL, PERIOD).meta.access_date == "2026-12-08"
+    meta = provider.open(SYMBOL, PERIOD).meta
+    assert (meta.accessed_at, meta.access_date) == ("2026-12-08T23:30:00Z", "2026-12-08")
 
 
 def test_a_wrong_checksum_fails_and_caches_no_data(tmp_path: Path) -> None:

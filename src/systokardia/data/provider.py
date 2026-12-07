@@ -12,12 +12,12 @@ another provider can be added without changing anything here.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol, runtime_checkable
 
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from systokardia.core.errors import DataError
 from systokardia.core.names import NAME_PATTERN, PERIOD_PATTERN
@@ -95,26 +95,42 @@ class DatasetMeta(BaseModel):
     symbol: str = Field(pattern=NAME_PATTERN)
     period: str = Field(pattern=PERIOD_PATTERN)
     terms: ProviderTerms
-    access_date: str
+    #: When the source was fetched, UTC, to the second: ``yyyy-mm-ddThh:mm:ssZ``.
+    accessed_at: str
     sources: tuple[SourceFile, ...]
     details: dict[str, Any] = Field(default_factory=dict)
 
-    @field_validator("access_date")
+    @field_validator("accessed_at")
     @classmethod
-    def _is_a_date(cls, value: str) -> str:
+    def _is_a_utc_time(cls, value: str) -> str:
         try:
-            date.fromisoformat(value)
+            parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
         except ValueError as exc:
-            raise ValueError(f"access_date {value!r} must be a date, yyyy-mm-dd") from exc
-        return value
+            raise ValueError(
+                f"accessed_at {value!r} must be a UTC time, yyyy-mm-ddThh:mm:ssZ"
+            ) from exc
+        return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def access_date(self) -> str:
+        """The UTC date of ``accessed_at``."""
+        return self.accessed_at[:10]
 
     def source_hashes(self) -> dict[str, str]:
         """Source file names and their SHA-256, for the dataset record."""
         return {source.name: source.sha256 for source in self.sources}
 
     def provenance(self) -> dict[str, Any]:
-        """Terms, access date, sources and reading details as plain JSON data."""
-        return self.model_dump(mode="json", include={"terms", "access_date", "sources", "details"})
+        """Terms, access time and date, sources and reading details as plain JSON data.
+
+        Provenance is part of the ledger record, not of the content hash, so the time a file
+        was fetched never changes the dataset's identity.
+        """
+        return self.model_dump(
+            mode="json",
+            include={"terms", "accessed_at", "access_date", "sources", "details"},
+        )
 
 
 @runtime_checkable

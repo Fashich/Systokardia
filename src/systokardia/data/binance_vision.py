@@ -26,7 +26,7 @@ import re
 import stat
 import zipfile
 from collections.abc import Generator, Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -264,8 +264,8 @@ class BinanceVisionProvider:
 
     A month is fetched once: the checksum file and the zip are kept in the raw cache of the data
     home, and a cached zip is checked against the cached checksum before it is used. The checksum
-    file is cached only after the zip matched it. The access date is the UTC date the zip was
-    downloaded, so rebuilding a lost Parquet file later gives the same provenance.
+    file is cached only after the zip matched it. The access time is when the zip was fetched
+    (UTC, to the second), so rebuilding a lost Parquet file later gives the same provenance.
     """
 
     name = PROVIDER_NAME
@@ -313,7 +313,7 @@ class BinanceVisionProvider:
             symbol=upper,
             period=period,
             terms=TERMS,
-            access_date=_downloaded_on(target).isoformat(),
+            accessed_at=_downloaded_at(target),
             sources=(SourceFile(name=name, url=url, sha256=digest),),
             details={
                 "csv_member": source.member,
@@ -339,9 +339,9 @@ def _write_read_only(path: Path, text: str) -> None:
     path.chmod(stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
 
 
-def _downloaded_on(path: Path) -> date:
-    """The UTC date a cached file was downloaded, from its modification time.
+def _downloaded_at(path: Path) -> str:
+    """When a cached file was fetched, UTC to the second, from its modification time.
 
-    Cached files are read-only and never rewritten, so the time stays the download time.
+    Cached files are read-only and never rewritten, so the time stays the fetch time.
     """
-    return datetime.fromtimestamp(path.stat().st_mtime, UTC).date()
+    return datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
