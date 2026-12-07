@@ -12,9 +12,10 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from conftest import REGISTRATION_SAMPLE, sample_registration_data
+from conftest import REGISTRATION_SAMPLE, TEST_SCHEMA, sample_registration_data, sample_table
 from systokardia import __version__
 from systokardia.cli.app import app, main
+from systokardia.data import DataHome, store_dataset, write_parquet
 from systokardia.ledger import Ledger, RunInput
 
 runner = CliRunner()
@@ -350,3 +351,120 @@ def test_families_and_registrations_show_evaluation_fields(tmp_path: Path) -> No
     assert "eval passes" in table
     shown = runner.invoke(app, ["hypothesis", "show", reg_id, "--ledger", str(path)]).output
     assert "post_hoc         False" in shown
+
+
+# Data cache commands --------------------------------------------------------------------------
+
+
+def stored_home(tmp_path: Path) -> tuple[Path, Path]:
+    """Store two periods of the hand-built test table; return the home and ledger paths."""
+    home = DataHome.resolve(tmp_path / "home")
+    ledger_path = tmp_path / "ledger.sqlite3"
+    with Ledger(ledger_path) as ledger:
+        for period in ("2025-01", "2025-02"):
+            store_dataset(
+                home,
+                ledger,
+                sample_table(),
+                schema=TEST_SCHEMA,
+                provider="testprov",
+                symbol="TESTSYM",
+                dataset="trades",
+                period=period,
+                now=MOMENT,
+            )
+    return home.root, ledger_path
+
+
+def test_data_ls_lists_files_and_records(tmp_path: Path) -> None:
+    home, ledger_path = stored_home(tmp_path)
+    stray = home / "parquet" / "testprov" / "TESTSYM" / "trades" / "2025-03.parquet"
+    write_parquet(sample_table(), stray, TEST_SCHEMA)
+    changed = home / "parquet" / "testprov" / "TESTSYM" / "trades" / "2025-02.parquet"
+    changed.chmod(0o644)
+    changed.write_bytes(changed.read_bytes() + b"x")
+    args = ["data", "ls", "--home", str(home), "--ledger", str(ledger_path)]
+    table = runner.invoke(app, args)
+    assert table.exit_code == 0, table.output
+    assert "ds-20261207-0001" in table.output
+    assert "file changed" in table.output
+    assert "no record" in table.output
+    rows = json.loads(runner.invoke(app, [*args, "--json"]).output)
+    assert [(r["period"], r["status"]) for r in rows] == [
+        ("2025-01", "ok"),
+        ("2025-02", "file changed"),
+        ("2025-03", "no record"),
+    ]
+    assert rows[0]["dataset_id"] == "ds-20261207-0001"
+    assert rows[0]["rows"] == 3
+    assert len(rows[0]["content_hash"]) == 64
+    assert rows[2]["dataset_id"] is None
+
+
+def test_data_ls_reports_records_whose_file_is_gone(tmp_path: Path) -> None:
+    home, ledger_path = stored_home(tmp_path)
+    gone = home / "parquet" / "testprov" / "TESTSYM" / "trades" / "2025-01.parquet"
+    gone.chmod(0o644)
+    gone.unlink()
+    args = ["data", "ls", "--home", str(home), "--ledger", str(ledger_path), "--json"]
+    rows = json.loads(runner.invoke(app, args).output)
+    assert [(r["period"], r["status"]) for r in rows] == [
+        ("2025-01", "file missing"),
+        ("2025-02", "ok"),
+    ]
+
+
+def test_data_ls_on_an_empty_home(tmp_path: Path) -> None:
+    args = ["data", "ls", "--home", str(tmp_path / "home"), "--ledger", str(tmp_path / "none")]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0
+    assert "No datasets." in result.output
+    assert not (tmp_path / "none").exists()
+    assert json.loads(runner.invoke(app, [*args, "--json"]).output) == []
+
+
+def test_data_query_prints_rows(tmp_path: Path) -> None:
+    home, _ = stored_home(tmp_path)
+    args = ["data", "query", "SELECT count(*) AS n, min(price) AS low FROM data"]
+    args += ["--dataset", "testprov/TESTSYM/trades", "--home", str(home)]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    lines = [line.split() for line in result.output.splitlines() if line.strip()]
+    assert lines[0] == ["n", "low"]
+    assert "6" in result.output
+    assert json.loads(runner.invoke(app, [*args, "--json"]).output) == [{"n": 6, "low": 10.5}]
+
+
+def test_data_query_limits_printed_rows(tmp_path: Path) -> None:
+    home, _ = stored_home(tmp_path)
+    args = ["data", "query", "SELECT trade_id FROM data", "--home", str(home)]
+    args += ["--dataset", "testprov/TESTSYM/trades", "--max-rows", "2"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "showing 2 of 6 rows" in result.output
+
+
+@pytest.mark.parametrize(
+    ("dataset", "message"),
+    [
+        ("testprov/TESTSYM", "PROVIDER/SYMBOL/DATASET"),
+        ("testprov/TESTSYM/none", "no files for testprov/TESTSYM/none"),
+        ("testprov/../trades", "symbol"),
+    ],
+)
+def test_data_query_errors_are_clean(tmp_path: Path, dataset: str, message: str) -> None:
+    home, _ = stored_home(tmp_path)
+    args = ["data", "query", "SELECT 1", "--dataset", dataset, "--home", str(home)]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert message in result.output
+    assert "Traceback" not in result.output
+
+
+def test_data_query_refuses_writes(tmp_path: Path) -> None:
+    home, _ = stored_home(tmp_path)
+    out = (tmp_path / "escape.csv").as_posix()
+    args = ["data", "query", f"COPY data TO '{out}'", "--dataset", "testprov/TESTSYM/trades"]
+    result = runner.invoke(app, [*args, "--home", str(home)])
+    assert result.exit_code == 1
+    assert not (tmp_path / "escape.csv").exists()

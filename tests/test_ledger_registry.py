@@ -390,7 +390,7 @@ def test_version_1_ledger_is_migrated_without_rewriting_runs(
         assert run.prev_hash == registration.record_hash
         assert run.run_id == "r-20261207-0004"
         assert ledger.verify_chain() == []
-    assert _user_version(path) == ledger_store.SCHEMA_VERSION == 3
+    assert _user_version(path) == ledger_store.SCHEMA_VERSION == 4
     with Ledger(path) as reopened:
         assert len(reopened) == 4
         assert reopened.verify_chain() == []
@@ -431,7 +431,7 @@ def test_legacy_runs_keep_their_hashes_and_their_counts(tmp_path: Path, builder:
         assert (new.record_version, new.trial_index, new.trials) == (2, 3, 3)
         assert new.hypothesis is None
         assert ledger.verify_chain() == []
-    assert _user_version(path) == 3
+    assert _user_version(path) == ledger_store.SCHEMA_VERSION
 
 
 def test_legacy_selftest_runs_read_as_uncounted(tmp_path: Path) -> None:

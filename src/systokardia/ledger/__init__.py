@@ -1,5 +1,6 @@
 """Append-only reproducibility ledger."""
 
+from systokardia.ledger.datasets import DatasetInput, DatasetRecord
 from systokardia.ledger.models import (
     COUNTED_RUN_KINDS,
     UNCOUNTED_RUN_KINDS,
@@ -27,6 +28,8 @@ __all__ = [
     "UNCOUNTED_RUN_KINDS",
     "Analysis",
     "DataScope",
+    "DatasetInput",
+    "DatasetRecord",
     "Family",
     "FamilySummary",
     "Grid",

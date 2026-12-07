@@ -23,8 +23,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "duckdb>=2.0",
     "numpy>=2.0",
     "polars>=1.15",
+    "pyarrow>=26",
     "pydantic>=2.10",
     "rich>=13.9",
     "typer>=0.15",
@@ -47,6 +49,7 @@ packages = ["src/systokardia"]
 dev = [
     "hypothesis>=6.120",
     "mypy>=1.13",
+    "pyarrow-stubs>=20.0.0.20260819",
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "ruff>=0.8",

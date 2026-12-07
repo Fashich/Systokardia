@@ -7,8 +7,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 
+from systokardia.data import ColumnSpec, TableSchema
 from systokardia.ledger import RegistrationInput
 
 #: Synthetic registration file. Every value in it is a test value, not a research choice.
@@ -39,3 +41,42 @@ def make_registration() -> MakeRegistration:
         return RegistrationInput.model_validate_json(json.dumps(data))
 
     return build
+
+
+#: Schema for hand-built test tables. The names and values are test inputs, not market data.
+TEST_SCHEMA = TableSchema(
+    name="test-trades",
+    columns=(
+        ColumnSpec(name="time_us", kind="timestamp_us"),
+        ColumnSpec(name="trade_id", kind="int64"),
+        ColumnSpec(name="price", kind="float64"),
+        ColumnSpec(name="qty", kind="float64"),
+        ColumnSpec(name="buyer_maker", kind="bool", nullable=True),
+        ColumnSpec(name="tag", kind="string", nullable=True),
+    ),
+    sort_key=("time_us", "trade_id"),
+    id_column="trade_id",
+    time_column="time_us",
+)
+
+
+def sample_table() -> pl.DataFrame:
+    """Return a tiny hand-built table for TEST_SCHEMA. Every value is a test input."""
+    return pl.DataFrame(
+        {
+            "time_us": [1_000_000, 2_000_000, 3_000_000],
+            "trade_id": [1, 2, 3],
+            "price": [10.5, 11.0, 10.75],
+            "qty": [0.25, 1.0, 2.5],
+            "buyer_maker": [True, None, False],
+            "tag": ["a", None, "c"],
+        },
+        schema={
+            "time_us": pl.Int64,
+            "trade_id": pl.Int64,
+            "price": pl.Float64,
+            "qty": pl.Float64,
+            "buyer_maker": pl.Boolean,
+            "tag": pl.String,
+        },
+    )

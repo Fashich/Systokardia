@@ -14,10 +14,24 @@ from rich.console import Console
 from rich.table import Table
 
 from systokardia import __version__
-from systokardia.core import LedgerError, SystokardiaError, run_selftest, short_hash
+from systokardia.core import (
+    DataError,
+    LedgerError,
+    SystokardiaError,
+    file_hash,
+    run_selftest,
+    short_hash,
+)
 from systokardia.core.selftest import SELFTEST_SEED, report_dict
-from systokardia.data import inspect_aggtrades
-from systokardia.ledger import Ledger, Registration, RunInput, RunRecord, load_registration
+from systokardia.data import HOME_ENV, DataHome, inspect_aggtrades, query_parquet
+from systokardia.ledger import (
+    DatasetRecord,
+    Ledger,
+    Registration,
+    RunInput,
+    RunRecord,
+    load_registration,
+)
 
 DEFAULT_LEDGER = Path(".systokardia") / "ledger.sqlite3"
 
@@ -29,7 +43,7 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
 )
 ledger_app = typer.Typer(help="Inspect the run ledger.", no_args_is_help=True)
-data_app = typer.Typer(help="Inspect datasets.", no_args_is_help=True)
+data_app = typer.Typer(help="Inspect datasets and query the Parquet cache.", no_args_is_help=True)
 hypothesis_app = typer.Typer(
     help="Pre-register hypotheses and inspect registrations.", no_args_is_help=True
 )
@@ -47,6 +61,15 @@ LedgerPath = Annotated[
     ),
 ]
 AsJson = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON.")]
+HomePath = Annotated[
+    Path | None,
+    typer.Option(
+        "--home",
+        envvar=HOME_ENV,
+        file_okay=False,
+        help="Data home. Defaults to the per-user data directory.",
+    ),
+]
 
 
 def _console() -> Console:
@@ -398,6 +421,101 @@ def data_inspect(
         typer.echo(f"  {column.name}: {note}")
     for warning in report.warnings:
         typer.echo(f"warning: {warning}")
+
+
+def _dataset_rows(home: DataHome, ledger: Path) -> list[dict[str, Any]]:
+    """One row per cached file or recorded dataset, latest record per file."""
+    records: dict[tuple[str, str, str, str], DatasetRecord] = {}
+    if ledger.is_file():
+        with Ledger(ledger) as handle:
+            for stored in handle.list_datasets():
+                records[(stored.provider, stored.symbol, stored.dataset, stored.period)] = stored
+    files = {(f.provider, f.symbol, f.dataset, f.period): f.path for f in home.list_parquet()}
+    rows: list[dict[str, Any]] = []
+    for key in sorted(records.keys() | files.keys()):
+        record, path = records.get(key), files.get(key)
+        if record is None:
+            status = "no record"
+        elif path is None:
+            status = "file missing"
+        else:
+            status = "ok" if file_hash(path) == record.file_hash else "file changed"
+        rows.append(
+            {
+                "provider": key[0],
+                "symbol": key[1],
+                "dataset": key[2],
+                "period": key[3],
+                "status": status,
+                "dataset_id": record.dataset_id if record else None,
+                "rows": record.row_count if record else None,
+                "content_hash": record.content_hash if record else None,
+                "path": str(path) if path else None,
+            }
+        )
+    return rows
+
+
+@data_app.command("ls")
+@handle_errors
+def data_ls(
+    home: HomePath = None,
+    ledger: LedgerPath = DEFAULT_LEDGER,
+    as_json: AsJson = False,
+) -> None:
+    """List cached Parquet files and their dataset records, checking each file hash."""
+    rows = _dataset_rows(DataHome.resolve(home), ledger)
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        typer.echo("No datasets.")
+        return
+    _print_table(
+        ["dataset", "period", "rows", "record", "content", "status"],
+        [
+            [
+                f"{r['provider']}/{r['symbol']}/{r['dataset']}",
+                r["period"],
+                "-" if r["rows"] is None else f"{r['rows']:,}",
+                r["dataset_id"] or "-",
+                short_hash(r["content_hash"]) if r["content_hash"] else "-",
+                r["status"],
+            ]
+            for r in rows
+        ],
+    )
+
+
+@data_app.command("query")
+@handle_errors
+def data_query(
+    sql: Annotated[str, typer.Argument(help="One SELECT statement. The dataset is table 'data'.")],
+    dataset: Annotated[
+        str, typer.Option("--dataset", help="PROVIDER/SYMBOL/DATASET, read as table 'data'.")
+    ],
+    home: HomePath = None,
+    max_rows: Annotated[int, typer.Option("--max-rows", min=1, help="Rows to print.")] = 50,
+    as_json: AsJson = False,
+) -> None:
+    """Run a read-only SQL query over one cached dataset (every period)."""
+    parts = dataset.split("/")
+    if len(parts) != 3:
+        raise DataError(f"--dataset must be PROVIDER/SYMBOL/DATASET, got {dataset!r}")
+    files = DataHome.resolve(home).dataset_files(*parts)
+    if not files:
+        raise DataError(f"no files for {dataset} in the cache")
+    result = query_parquet(sql, {"data": files})
+    if as_json:
+        typer.echo(json.dumps(result.to_dicts(), indent=2, default=str))
+        return
+    shown = result.head(max_rows)
+    _print_table(
+        shown.columns,
+        [["-" if v is None else str(v) for v in row] for row in shown.iter_rows()],
+    )
+    if result.height > shown.height:
+        typer.echo(f"showing {shown.height} of {result.height} rows")
 
 
 @app.command("selftest")

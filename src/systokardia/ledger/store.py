@@ -1,8 +1,8 @@
-"""Append-only SQLite ledger with a hash chain. See ADR 0001, ADR 0002 and ADR 0006.
+"""Append-only SQLite ledger with a hash chain. See ADR 0001, ADR 0002, ADR 0006 and ADR 0007.
 
-Runs, families and registrations live in their own tables, and every record of any type is
-linked into one hash chain whose order is kept in the ``chain`` table. A registration therefore
-proves its position relative to the runs around it.
+Runs, families, registrations and datasets live in their own tables, and every record of any
+type is linked into one hash chain whose order is kept in the ``chain`` table. A registration
+therefore proves its position relative to the runs around it.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from systokardia.core.errors import GuardrailError, LedgerError
 from systokardia.core.hashing import canonical_json, config_hash, sha256_hex
+from systokardia.ledger.datasets import DatasetInput, DatasetRecord
 from systokardia.ledger.models import COUNTED_RUN_KINDS, RECORD_VERSION, RunInput, RunRecord
 from systokardia.ledger.provenance import current_code_version
 from systokardia.ledger.registration import (
@@ -28,7 +29,7 @@ from systokardia.ledger.registration import (
 )
 
 GENESIS_HASH = "0" * 64
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 #: The registration id keeps two digits for the per-day sequence (ADR 0006 section 3).
 MAX_REGISTRATIONS_PER_DAY = 99
 _MEMORY = ":memory:"
@@ -131,12 +132,60 @@ CREATE INDEX IF NOT EXISTS runs_family ON runs (family);
 CREATE INDEX IF NOT EXISTS runs_registration ON runs (registration_id);
 """
 
+# Version 4 adds dataset records (ADR 0007). SQLite cannot change a CHECK constraint in place,
+# so the chain table is rebuilt in the documented way: create the new table, copy every row
+# verbatim (positions and hashes included), drop the old table and rename. It runs inside the
+# migration transaction, so either all rows move or nothing changes. DROP TABLE does not fire
+# the DELETE trigger; the triggers are created again on the new table. ``verify_chain`` still
+# proves every record, because the hashes live in the records and are copied, not recomputed.
+_SCHEMA_V4 = """
+CREATE TABLE chain_v4 (
+    pos          INTEGER PRIMARY KEY AUTOINCREMENT,
+    record_type  TEXT    NOT NULL
+                 CHECK (record_type IN ('run', 'family', 'registration', 'dataset')),
+    record_id    TEXT    NOT NULL,
+    record_hash  TEXT    NOT NULL UNIQUE,
+    UNIQUE (record_type, record_id)
+);
+INSERT INTO chain_v4 (pos, record_type, record_id, record_hash)
+SELECT pos, record_type, record_id, record_hash FROM chain ORDER BY pos;
+DROP TABLE chain;
+ALTER TABLE chain_v4 RENAME TO chain;
+CREATE TRIGGER chain_no_update BEFORE UPDATE ON chain
+BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+CREATE TRIGGER chain_no_delete BEFORE DELETE ON chain
+BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+CREATE TABLE datasets (
+    seq                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    dataset_id            TEXT    NOT NULL UNIQUE,
+    created_at            TEXT    NOT NULL,
+    provider              TEXT    NOT NULL,
+    symbol                TEXT    NOT NULL,
+    dataset               TEXT    NOT NULL,
+    period                TEXT    NOT NULL,
+    content_hash          TEXT    NOT NULL,
+    file_hash             TEXT    NOT NULL,
+    row_count             INTEGER NOT NULL,
+    normalization_version INTEGER NOT NULL,
+    manifest_json         TEXT    NOT NULL,
+    prev_hash             TEXT    NOT NULL,
+    record_hash           TEXT    NOT NULL UNIQUE
+);
+CREATE INDEX datasets_key ON datasets (provider, symbol, dataset, period);
+CREATE INDEX datasets_content ON datasets (content_hash);
+CREATE TRIGGER datasets_no_update BEFORE UPDATE ON datasets
+BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+CREATE TRIGGER datasets_no_delete BEFORE DELETE ON datasets
+BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+"""
+
 # Each step takes a ledger from the previous schema version to the next one.
 _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (1, "_SCHEMA_V1"),
     (2, "_SCHEMA_V2"),
     (2, "_BACKFILL_CHAIN"),
     (3, "_SCHEMA_V3"),
+    (4, "_SCHEMA_V4"),
 )
 
 _COLUMN_NAMES = (
@@ -208,6 +257,31 @@ SELECT EXISTS (
 _SQL_HEAD = "SELECT registration_id FROM registrations WHERE family = ? ORDER BY seq DESC LIMIT 1"
 _SQL_LAST_HASH = "SELECT record_hash FROM chain ORDER BY pos DESC LIMIT 1"
 _SQL_LINK = "INSERT INTO chain (record_type, record_id, record_hash) VALUES (?, ?, ?)"
+
+_DATASET_COLUMNS = (
+    "dataset_id",
+    "created_at",
+    "provider",
+    "symbol",
+    "dataset",
+    "period",
+    "content_hash",
+    "file_hash",
+    "row_count",
+    "normalization_version",
+    "manifest_json",
+    "prev_hash",
+    "record_hash",
+)
+_DS = ", ".join(_DATASET_COLUMNS)
+_SQL_DATASET_INSERT = (
+    f"INSERT INTO datasets ({_DS}) "  # noqa: S608
+    f"VALUES ({','.join('?' for _ in _DATASET_COLUMNS)})"
+)
+_SQL_DATASET_GET = f"SELECT {_DS} FROM datasets WHERE dataset_id = ?"  # noqa: S608
+_SQL_DATASET_LIST = f"SELECT {_DS} FROM datasets ORDER BY seq"  # noqa: S608
+#: Fields of a dataset record kept together as canonical JSON.
+_MANIFEST_FIELDS = ("source_hashes", "table_schema", "report")
 
 _FAMILY_COLUMNS = ("family_id", "created_at", "prev_hash", "record_hash")
 _REGISTRATION_COLUMNS = (
@@ -308,6 +382,25 @@ def _registration_body(row: dict[str, Any]) -> dict[str, Any]:
         "max_trials": row["max_trials"],
         "prev_hash": row["prev_hash"],
     }
+
+
+def _dataset_body(row: dict[str, Any]) -> dict[str, Any]:
+    """Return the fields of a dataset record covered by ``record_hash``."""
+    body = {name: row[name] for name in _DATASET_COLUMNS if name != "record_hash"}
+    body["manifest"] = json.loads(body.pop("manifest_json"))
+    body["record_type"] = "dataset"
+    return body
+
+
+def _to_dataset(row: sqlite3.Row) -> DatasetRecord:
+    data = dict(row)
+    try:
+        data.update(json.loads(data.pop("manifest_json")))
+        return DatasetRecord.model_validate(data)
+    except (ValueError, ValidationError) as exc:
+        raise LedgerError(
+            f"dataset {data['dataset_id']} has an unreadable manifest: {exc}"
+        ) from exc
 
 
 def _to_registration(row: sqlite3.Row, post_hoc: bool) -> Registration:
@@ -661,6 +754,52 @@ class Ledger:
             raise
         return self.get_registration(fields["registration_id"])
 
+    def record_dataset(
+        self, dataset: DatasetInput, *, now: datetime | None = None
+    ) -> DatasetRecord:
+        """Record a cached dataset and return the stored record (ADR 0007 section 3).
+
+        The ledger assigns the dataset id (``ds-YYYYMMDD-NNNN``), the time and the chain fields.
+        """
+        moment = (now or datetime.now(UTC)).astimezone(UTC)
+        day = moment.strftime("%Y%m%d")
+        values = dataset.model_dump(mode="json")
+        fields: dict[str, Any] = {name: values[name] for name in _DATASET_COLUMNS if name in values}
+        fields["created_at"] = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+        fields["manifest_json"] = canonical_json({name: values[name] for name in _MANIFEST_FIELDS})
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            today = self._conn.execute(
+                "SELECT COUNT(*) FROM datasets WHERE dataset_id LIKE ?", (f"ds-{day}-%",)
+            ).fetchone()[0]
+            fields["dataset_id"] = f"ds-{day}-{today + 1:04d}"
+            fields["prev_hash"] = self._last_hash()
+            fields["record_hash"] = config_hash(_dataset_body(fields))
+            self._conn.execute(
+                _SQL_DATASET_INSERT, tuple(fields[name] for name in _DATASET_COLUMNS)
+            )
+            self._link("dataset", fields["dataset_id"], fields["record_hash"])
+            self._conn.execute("COMMIT")
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        return self.get_dataset(fields["dataset_id"])
+
+    def get_dataset(self, dataset_id: str) -> DatasetRecord:
+        """Return one dataset record.
+
+        Raises:
+            LedgerError: if no dataset has this id.
+        """
+        row = self._conn.execute(_SQL_DATASET_GET, (dataset_id,)).fetchone()
+        if row is None:
+            raise LedgerError(f"no dataset with id {dataset_id}")
+        return _to_dataset(row)
+
+    def list_datasets(self) -> list[DatasetRecord]:
+        """Return dataset records in the order they were recorded."""
+        return [_to_dataset(row) for row in self._conn.execute(_SQL_DATASET_LIST)]
+
     def get_registration(self, registration_id: str) -> Registration:
         """Return one registration.
 
@@ -709,7 +848,7 @@ class Ledger:
     def verify_chain(self) -> list[str]:
         """Recompute every hash and return a list of problems. An empty list means intact.
 
-        The chain is walked in ``chain`` order across runs, families and registrations. Records
+        The chain is walked in ``chain`` order across every record type. Records
         missing from the chain, and chain entries without their record, are reported too.
         """
         problems: list[str] = []
@@ -719,6 +858,7 @@ class Ledger:
             "registration": {
                 r["registration_id"]: dict(r) for r in self._conn.execute(_SQL_REG_LIST)
             },
+            "dataset": {r["dataset_id"]: dict(r) for r in self._conn.execute(_SQL_DATASET_LIST)},
         }
         expected_prev = GENESIS_HASH
         entries = self._conn.execute(
@@ -751,7 +891,12 @@ class Ledger:
         return problems
 
 
-_BODIES = {"run": _record_body, "family": _family_body, "registration": _registration_body}
+_BODIES = {
+    "run": _record_body,
+    "family": _family_body,
+    "registration": _registration_body,
+    "dataset": _dataset_body,
+}
 
 
 def _label(record_type: str, record_id: str, data: dict[str, Any] | None) -> str:
