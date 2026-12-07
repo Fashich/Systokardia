@@ -23,7 +23,7 @@ web/.vite/
 !.env.example
 
 # Local data and run artifacts (never commit raw third-party data)
-data/
+/data/
 .systokardia/
 *.parquet
 *.duckdb
