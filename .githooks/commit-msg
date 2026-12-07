@@ -1,0 +1,30 @@
+#!/bin/sh
+# Checks the first line of the commit message against Conventional Commits.
+# A personal, unversioned hook can be chained by saving it as
+# .git/hooks/commit-msg.local; it runs after this check.
+
+msg_file="$1"
+subject=$(head -n 1 "$msg_file")
+
+case "$subject" in
+  Merge\ * | Revert\ * | fixup!\ * | squash!\ *)
+    ;;
+  *)
+    pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore)(\([a-z0-9-]+\))?!?: [a-z0-9].*[^.]$'
+    if ! printf '%s\n' "$subject" | grep -Eq "$pattern"; then
+      echo "commit-msg: subject must look like 'type(scope): lowercase summary' without a trailing period" >&2
+      echo "commit-msg: types: feat fix docs style refactor perf test build ci chore" >&2
+      exit 1
+    fi
+    if [ "${#subject}" -gt 72 ]; then
+      echo "commit-msg: subject is ${#subject} characters, the limit is 72" >&2
+      exit 1
+    fi
+    ;;
+esac
+
+local_hook="$(git rev-parse --git-dir)/hooks/commit-msg.local"
+if [ -f "$local_hook" ]; then
+  sh "$local_hook" "$@" || exit $?
+fi
+exit 0
