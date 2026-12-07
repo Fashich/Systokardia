@@ -16,7 +16,7 @@ from conftest import REGISTRATION_SAMPLE, TEST_SCHEMA, sample_registration_data,
 from systokardia import __version__
 from systokardia.cli.app import app, main
 from systokardia.data import DataHome, store_dataset, write_parquet
-from systokardia.ledger import Ledger, RunInput
+from systokardia.ledger import DatasetInput, Ledger, RunInput
 
 runner = CliRunner()
 FIXTURE = Path(__file__).parent / "fixtures" / "aggtrades_sample.csv"
@@ -468,3 +468,58 @@ def test_data_query_refuses_writes(tmp_path: Path) -> None:
     result = runner.invoke(app, [*args, "--home", str(home)])
     assert result.exit_code == 1
     assert not (tmp_path / "escape.csv").exists()
+
+
+def test_data_ls_flags_changed_content_with_earlier_records(tmp_path: Path) -> None:
+    home, ledger_path = stored_home(tmp_path)
+    with Ledger(ledger_path) as ledger:
+        first = ledger.list_datasets()[0]
+        for content in ("cc" * 32, "dd" * 32):
+            data = first.model_dump(include=set(DatasetInput.model_fields))
+            data["content_hash"] = content
+            ledger.record_dataset(DatasetInput.model_validate(data), now=MOMENT)
+    args = ["data", "ls", "--home", str(home), "--ledger", str(ledger_path)]
+    rows = json.loads(runner.invoke(app, [*args, "--json"]).output)
+    assert [(r["period"], r["content_changed"], r["earlier_records"]) for r in rows] == [
+        ("2025-01", True, 2),
+        ("2025-02", False, 0),
+    ]
+    assert rows[0]["dataset_id"] == "ds-20261207-0004"
+    assert rows[0]["content_hash"] == "dd" * 32
+    assert rows[0]["status"] == "ok"
+    table = runner.invoke(app, args).output
+    assert "changed (2 earlier)" in table
+
+
+def test_data_ls_does_not_flag_a_new_file_hash_with_the_same_content(tmp_path: Path) -> None:
+    home, ledger_path = stored_home(tmp_path)
+    with Ledger(ledger_path) as ledger:
+        data = ledger.list_datasets()[0].model_dump(include=set(DatasetInput.model_fields))
+        data["file_hash"] = "ee" * 32
+        ledger.record_dataset(DatasetInput.model_validate(data), now=MOMENT)
+    args = ["data", "ls", "--home", str(home), "--ledger", str(ledger_path), "--json"]
+    rows = json.loads(runner.invoke(app, args).output)
+    assert (rows[0]["content_changed"], rows[0]["earlier_records"]) == (False, 1)
+    assert rows[0]["status"] == "file changed"
+
+
+def test_restoring_an_identical_file_adds_no_record(tmp_path: Path) -> None:
+    home, ledger_path = stored_home(tmp_path)
+    gone = home / "parquet" / "testprov" / "TESTSYM" / "trades" / "2025-01.parquet"
+    gone.chmod(0o644)
+    gone.unlink()
+    with Ledger(ledger_path) as ledger:
+        before = ledger.list_datasets()
+        again = store_dataset(
+            DataHome.resolve(home),
+            ledger,
+            sample_table(),
+            schema=TEST_SCHEMA,
+            provider="testprov",
+            symbol="TESTSYM",
+            dataset="trades",
+            period="2025-01",
+            now=MOMENT,
+        )
+        assert again == before[0]
+        assert ledger.list_datasets() == before

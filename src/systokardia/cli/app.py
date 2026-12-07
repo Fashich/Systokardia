@@ -424,12 +424,18 @@ def data_inspect(
 
 
 def _dataset_rows(home: DataHome, ledger: Path) -> list[dict[str, Any]]:
-    """One row per cached file or recorded dataset, latest record per file."""
-    records: dict[tuple[str, str, str, str], DatasetRecord] = {}
+    """One row per cached file or recorded dataset, compared with the latest record.
+
+    ``earlier_records`` counts the records before the latest one for the same file, and
+    ``content_changed`` is true when any of them has another content hash.
+    """
+    history: dict[tuple[str, str, str, str], list[DatasetRecord]] = {}
     if ledger.is_file():
         with Ledger(ledger) as handle:
             for stored in handle.list_datasets():
-                records[(stored.provider, stored.symbol, stored.dataset, stored.period)] = stored
+                key = (stored.provider, stored.symbol, stored.dataset, stored.period)
+                history.setdefault(key, []).append(stored)
+    records = {key: stored[-1] for key, stored in history.items()}
     files = {(f.provider, f.symbol, f.dataset, f.period): f.path for f in home.list_parquet()}
     rows: list[dict[str, Any]] = []
     for key in sorted(records.keys() | files.keys()):
@@ -450,6 +456,13 @@ def _dataset_rows(home: DataHome, ledger: Path) -> list[dict[str, Any]]:
                 "dataset_id": record.dataset_id if record else None,
                 "rows": record.row_count if record else None,
                 "content_hash": record.content_hash if record else None,
+                "earlier_records": len(history.get(key, [])[:-1]),
+                "content_changed": any(
+                    earlier.content_hash != record.content_hash
+                    for earlier in history.get(key, [])[:-1]
+                )
+                if record
+                else False,
                 "path": str(path) if path else None,
             }
         )
@@ -472,7 +485,7 @@ def data_ls(
         typer.echo("No datasets.")
         return
     _print_table(
-        ["dataset", "period", "rows", "record", "content", "status"],
+        ["dataset", "period", "rows", "record", "content", "status", "history"],
         [
             [
                 f"{r['provider']}/{r['symbol']}/{r['dataset']}",
@@ -481,6 +494,7 @@ def data_ls(
                 r["dataset_id"] or "-",
                 short_hash(r["content_hash"]) if r["content_hash"] else "-",
                 r["status"],
+                f"changed ({r['earlier_records']} earlier)" if r["content_changed"] else "-",
             ]
             for r in rows
         ],
