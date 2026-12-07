@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "systokardia"
+dynamic = ["version"]
+description = "Auditable risk research lab: market ECG analysis, validation against backtest overfitting, and a reproducibility ledger."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Fashich" }]
+keywords = ["quantitative-finance", "backtest-overfitting", "reproducibility", "risk"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Fashich/Systokardia"
+Issues = "https://github.com/Fashich/Systokardia/issues"
+
+[project.scripts]
+systokardia = "systokardia.cli.app:main"
+
+[tool.hatch.version]
+path = "src/systokardia/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/systokardia"]
