@@ -4,7 +4,7 @@ Layout::
 
     <home>/
       ledger.sqlite
-      raw/
+      raw/<provider>/<symbol>/<dataset>/<file as downloaded>
       parquet/<provider>/<symbol>/<dataset>/<yyyy-mm>.parquet
       results/
 
@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from systokardia.core.errors import DataError
-from systokardia.core.names import check_name, check_period
+from systokardia.core.names import check_file_name, check_name, check_period
 
 HOME_ENV = "SYSTOKARDIA_HOME"
 APP_DIR = "Systokardia"
@@ -120,6 +120,16 @@ class DataHome:
             / check_name("provider", provider)
             / check_name("symbol", symbol)
             / check_name("dataset", dataset)
+        )
+
+    def raw_path(self, provider: str, symbol: str, dataset: str, filename: str) -> Path:
+        """Path of one downloaded source file. Every part is validated."""
+        return (
+            self.raw_dir
+            / check_name("provider", provider)
+            / check_name("symbol", symbol)
+            / check_name("dataset", dataset)
+            / check_file_name(filename)
         )
 
     def parquet_path(self, provider: str, symbol: str, dataset: str, period: str) -> Path:

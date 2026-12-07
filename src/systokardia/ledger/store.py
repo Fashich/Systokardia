@@ -790,7 +790,11 @@ class Ledger:
         values = dataset.model_dump(mode="json")
         fields: dict[str, Any] = {name: values[name] for name in _DATASET_COLUMNS if name in values}
         fields["created_at"] = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-        fields["manifest_json"] = canonical_json({name: values[name] for name in _MANIFEST_FIELDS})
+        manifest = {name: values[name] for name in _MANIFEST_FIELDS}
+        if values["provenance"]:
+            # Only when present, so records without provenance keep their earlier bytes.
+            manifest["provenance"] = values["provenance"]
+        fields["manifest_json"] = canonical_json(manifest)
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             same = self._conn.execute(

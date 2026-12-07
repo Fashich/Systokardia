@@ -67,8 +67,10 @@ CLI commands (planned):
 
 ```
 systokardia init
-systokardia data fetch <source> <symbol> --from --to
-systokardia data ls
+systokardia data fetch --provider <name> --symbol <S> --month <yyyy-mm>
+systokardia data ls | query <sql> --dataset <p/s/d> | inspect <csv>
+systokardia data manifest --dataset <p/s/d> --month <m>... --title <t> --out <file>
+systokardia data verify-manifest <file> [--dir <downloads>]
 systokardia ecg run <dataset> --window --step
 systokardia validate cpcv <run>
 systokardia risk var <dataset> --method --level
