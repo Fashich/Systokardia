@@ -2,6 +2,8 @@
 
 **Auditable risk research lab.**
 
+[![ci](https://github.com/Fashich/Systokardia/actions/workflows/ci.yml/badge.svg)](https://github.com/Fashich/Systokardia/actions/workflows/ci.yml)
+
 Systokardia applies methods from cardiac signal analysis to financial time series, validates every experiment against backtest overfitting, and records each run in a reproducibility ledger so results can be audited and re-run.
 
 > Status: pre-alpha. The project is in the planning phase and has no installable release yet.

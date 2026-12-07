@@ -1,0 +1,109 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "systokardia"
+dynamic = ["version"]
+description = "Auditable risk research lab: market ECG analysis, validation against backtest overfitting, and a reproducibility ledger."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Fashich" }]
+keywords = ["quantitative-finance", "backtest-overfitting", "reproducibility", "risk"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+dependencies = [
+    "numpy>=2.0",
+    "polars>=1.15",
+    "pydantic>=2.10",
+    "rich>=13.9",
+    "typer>=0.15",
+]
+
+[project.urls]
+Homepage = "https://github.com/Fashich/Systokardia"
+Issues = "https://github.com/Fashich/Systokardia/issues"
+
+[project.scripts]
+systokardia = "systokardia.cli.app:main"
+
+[tool.hatch.version]
+path = "src/systokardia/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/systokardia"]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.120",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "A",    # builtin shadowing
+    "B",    # bugbear
+    "C4",   # comprehensions
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # import order
+    "N",    # naming
+    "PT",   # pytest style
+    "RUF",  # ruff-specific
+    "S",    # security
+    "SIM",  # simplifications
+    "T20",  # no stray print
+    "UP",   # pyupgrade
+    "W",    # pycodestyle warnings
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+"scripts/**" = ["T201", "S603"]
+"src/systokardia/cli/**" = ["T201"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+files = ["src", "tests", "scripts"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["systokardia"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]
