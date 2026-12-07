@@ -14,9 +14,10 @@ from rich.console import Console
 from rich.table import Table
 
 from systokardia import __version__
-from systokardia.core import LedgerError, SystokardiaError, short_hash
+from systokardia.core import LedgerError, SystokardiaError, run_selftest, short_hash
+from systokardia.core.selftest import SELFTEST_SEED, report_dict
 from systokardia.data import inspect_aggtrades
-from systokardia.ledger import Ledger, RunRecord
+from systokardia.ledger import Ledger, RunInput, RunRecord
 
 DEFAULT_LEDGER = Path(".systokardia") / "ledger.sqlite3"
 
@@ -204,6 +205,42 @@ def data_inspect(
         typer.echo(f"  {column.name}: {note}")
     for warning in report.warnings:
         typer.echo(f"warning: {warning}")
+
+
+@app.command("selftest")
+@handle_errors
+def selftest(
+    ledger: LedgerPath = DEFAULT_LEDGER,
+    as_json: AsJson = False,
+    record: Annotated[
+        bool, typer.Option("--record/--no-record", help="Append the outcome to the ledger.")
+    ] = True,
+) -> None:
+    """Check that hashing and seeded randomness still give the pinned answers."""
+    results = run_selftest()
+    report = report_dict(results)
+    run_id: str | None = None
+    if record:
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        with Ledger(ledger) as handle:
+            run_id = handle.append(
+                RunInput(
+                    kind="selftest",
+                    config={"checks": [r.name for r in results]},
+                    seed=SELFTEST_SEED,
+                    result=report,
+                    metrics={"checks": len(results), "failed": sum(not r.passed for r in results)},
+                )
+            ).run_id
+    if as_json:
+        typer.echo(json.dumps({**report, "run_id": run_id}, indent=2))
+    else:
+        for r in results:
+            typer.echo(f"{'ok  ' if r.passed else 'FAIL'} {r.name}: {r.detail}")
+        if run_id:
+            typer.echo(f"recorded as {run_id}")
+    if not report["passed"]:
+        raise typer.Exit(code=1)
 
 
 def main() -> None:
