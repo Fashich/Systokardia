@@ -26,6 +26,8 @@ dependencies = [
     "numpy>=2.0",
     "polars>=1.15",
     "pydantic>=2.10",
+    "rich>=13.9",
+    "typer>=0.15",
 ]
 
 [project.urls]
