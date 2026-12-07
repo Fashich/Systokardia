@@ -1,0 +1,33 @@
+{
+  "family": "test-family",
+  "title": "Synthetic registration used by the test suite",
+  "supersedes": null,
+  "hypotheses": [
+    {
+      "id": "t1",
+      "statement": "Test statement for schema checks only; it makes no empirical claim.",
+      "primary_metric": "test_metric",
+      "direction": "greater",
+      "baselines": ["naive"]
+    }
+  ],
+  "grid": {
+    "parameters": {
+      "window": [128, 256, 512],
+      "variant": ["log-interval", "raw-seconds"]
+    }
+  },
+  "data_scope": {
+    "provider": "synthetic",
+    "symbol": "TEST",
+    "calibration": {"start": "2024-01-01", "end": "2024-07-01"},
+    "evaluation": {"start": "2024-07-01", "end": "2025-01-01"},
+    "manifest_hash": "abababababababababababababababababababababababababababababababab"
+  },
+  "analysis": {
+    "split": "test split description",
+    "alpha": 0.05,
+    "multiple_testing": "none",
+    "null_rule": "test null rule"
+  }
+}

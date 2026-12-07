@@ -72,7 +72,8 @@ systokardia data ls
 systokardia ecg run <dataset> --window --step
 systokardia validate cpcv <run>
 systokardia risk var <dataset> --method --level
-systokardia ledger ls | show <run> | verify <run>
+systokardia ledger ls [--families] | show <run> | check | verify <run>
+systokardia hypothesis register <file> | ls | show <id>
 systokardia case run <name>
 systokardia tui
 systokardia serve

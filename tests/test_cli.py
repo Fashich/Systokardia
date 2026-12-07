@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from conftest import REGISTRATION_SAMPLE, sample_registration_data
 from systokardia import __version__
 from systokardia.cli.app import app, main
 from systokardia.ledger import Ledger, RunInput
@@ -172,3 +173,141 @@ def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit) as raised:
         runpy.run_module("systokardia.cli", run_name="__main__")
     assert raised.value.code == 0
+
+
+# Hypothesis registration (ADR 0006) -------------------------------------------------------------
+
+
+def write_registration(directory: Path, **overrides: object) -> Path:
+    data = sample_registration_data()
+    data.update(overrides)
+    path = directory / f"registration-{len(list(directory.glob('*.json')))}.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_hypothesis_register_text_and_json(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    first = runner.invoke(
+        app, ["hypothesis", "register", str(REGISTRATION_SAMPLE), "--ledger", str(path)]
+    )
+    assert first.exit_code == 0, first.output
+    assert "registered reg-" in first.output
+    assert "family        test-family" in first.output
+    assert "max_trials    6" in first.output
+    reg_id = first.output.split()[1]
+    amended = write_registration(tmp_path, supersedes=reg_id, title="Amended")
+    second = runner.invoke(
+        app, ["hypothesis", "register", str(amended), "--ledger", str(path), "--json"]
+    )
+    assert second.exit_code == 0, second.output
+    data = json.loads(second.output)
+    assert data["supersedes"] == reg_id
+    assert data["max_trials"] == 6
+    assert len(data["content_hash"]) == 64
+
+
+def test_hypothesis_register_rejects_a_bad_file(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    bad = write_registration(tmp_path, family="Not A Slug")
+    result = runner.invoke(app, ["hypothesis", "register", str(bad), "--ledger", str(path)])
+    assert result.exit_code == 1
+    assert "error:" in result.output
+    assert "family" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_hypothesis_register_rejects_an_unknown_supersedes(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    bad = write_registration(tmp_path, supersedes="reg-20200101-01")
+    result = runner.invoke(app, ["hypothesis", "register", str(bad), "--ledger", str(path)])
+    assert result.exit_code == 1
+    assert "error: supersedes unknown registration reg-20200101-01" in result.output
+
+
+def register_samples(path: Path, tmp_path: Path) -> list[str]:
+    ids = []
+    for family in ("test-family", "other-family"):
+        file = write_registration(tmp_path, family=family)
+        result = runner.invoke(app, ["hypothesis", "register", str(file), "--ledger", str(path)])
+        assert result.exit_code == 0, result.output
+        ids.append(result.output.split()[1])
+    return ids
+
+
+def test_hypothesis_ls(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    missing = runner.invoke(app, ["hypothesis", "ls", "--ledger", str(path)])
+    assert "No registrations recorded." in missing.output
+    assert not path.exists()
+    ids = register_samples(path, tmp_path)
+    table = runner.invoke(app, ["hypothesis", "ls", "--ledger", str(path)])
+    assert table.exit_code == 0
+    for reg_id in ids:
+        assert reg_id in table.output
+    assert "other-family" in table.output
+    filtered = runner.invoke(
+        app, ["hypothesis", "ls", "--ledger", str(path), "--family", "other-family", "--json"]
+    )
+    assert [r["registration_id"] for r in json.loads(filtered.output)] == ids[1:]
+
+
+def test_hypothesis_show(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    reg_id = register_samples(path, tmp_path)[0]
+    text = runner.invoke(app, ["hypothesis", "show", reg_id, "--ledger", str(path)])
+    assert text.exit_code == 0, text.output
+    assert f"registration_id  {reg_id}" in text.output
+    assert "supersedes       -" in text.output
+    assert "t1 (greater, test_metric)" in text.output
+    assert "baselines: naive" in text.output
+    assert "window: 128, 256, 512" in text.output
+    assert "calibration: 2024-01-01 to 2024-07-01" in text.output
+    assert "alpha: 0.05" in text.output
+    data = json.loads(
+        runner.invoke(app, ["hypothesis", "show", reg_id, "--ledger", str(path), "--json"]).output
+    )
+    assert data["registration_id"] == reg_id
+    assert data["grid"]["parameters"]["window"] == [128, 256, 512]
+
+
+def test_hypothesis_show_errors(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    none = runner.invoke(app, ["hypothesis", "show", "reg-20200101-01", "--ledger", str(path)])
+    assert none.exit_code == 1
+    assert "error: no ledger at" in none.output
+    register_samples(path, tmp_path)
+    unknown = runner.invoke(app, ["hypothesis", "show", "reg-20200101-01", "--ledger", str(path)])
+    assert unknown.exit_code == 1
+    assert "error: no registration with id reg-20200101-01" in unknown.output
+
+
+def test_ledger_ls_families(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    empty = runner.invoke(app, ["ledger", "ls", "--families", "--ledger", str(path)])
+    assert "No families registered." in empty.output
+    ids = register_samples(path, tmp_path)
+    table = runner.invoke(app, ["ledger", "ls", "--families", "--ledger", str(path)])
+    assert table.exit_code == 0
+    assert "test-family" in table.output
+    assert "unreported" in table.output
+    for reg_id in ids:
+        assert reg_id in table.output
+    data = json.loads(
+        runner.invoke(app, ["ledger", "ls", "--families", "--ledger", str(path), "--json"]).output
+    )
+    assert [(f["family_id"], f["status"], f["registrations"]) for f in data] == [
+        ("test-family", "unreported", 1),
+        ("other-family", "unreported", 1),
+    ]
+
+
+def test_ledger_check_counts_every_record_type(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.sqlite3"
+    record_runs(path, 1)
+    register_samples(path, tmp_path)
+    result = runner.invoke(app, ["ledger", "check", "--ledger", str(path)])
+    assert result.exit_code == 0
+    assert "Ledger intact: 1 runs, 2 families, 2 registrations, hash chain verified." in (
+        result.output
+    )

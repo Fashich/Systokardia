@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -17,7 +17,7 @@ from systokardia import __version__
 from systokardia.core import LedgerError, SystokardiaError, run_selftest, short_hash
 from systokardia.core.selftest import SELFTEST_SEED, report_dict
 from systokardia.data import inspect_aggtrades
-from systokardia.ledger import Ledger, RunInput, RunRecord
+from systokardia.ledger import Ledger, Registration, RunInput, RunRecord, load_registration
 
 DEFAULT_LEDGER = Path(".systokardia") / "ledger.sqlite3"
 
@@ -30,8 +30,12 @@ app = typer.Typer(
 )
 ledger_app = typer.Typer(help="Inspect the run ledger.", no_args_is_help=True)
 data_app = typer.Typer(help="Inspect datasets.", no_args_is_help=True)
+hypothesis_app = typer.Typer(
+    help="Pre-register hypotheses and inspect registrations.", no_args_is_help=True
+)
 app.add_typer(ledger_app, name="ledger")
 app.add_typer(data_app, name="data")
+app.add_typer(hypothesis_app, name="hypothesis")
 
 LedgerPath = Annotated[
     Path,
@@ -95,6 +99,52 @@ def _record_dict(record: RunRecord) -> dict[str, Any]:
     return record.model_dump()
 
 
+def _print_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
+    table = Table(box=box.SIMPLE_HEAD, pad_edge=False)
+    needed = 0
+    for index, header in enumerate(headers):
+        # Identifiers must never be truncated, so every column keeps its full width.
+        widest = max(len(header), *(len(row[index]) for row in rows))
+        table.add_column(header, no_wrap=True, min_width=widest)
+        needed += widest + 3
+    for row in rows:
+        table.add_row(*row)
+    console = Console(highlight=False, width=max(_console().width, needed))
+    console.print(table)
+
+
+def _print_fields(data: dict[str, Any]) -> None:
+    width = max(len(key) for key in data)
+    for key, value in data.items():
+        typer.echo(f"{key.ljust(width)}  {value if value is not None else '-'}")
+
+
+def _ledger_ls_families(ledger: Path, as_json: bool) -> None:
+    summaries = []
+    if ledger.is_file():
+        with Ledger(ledger) as handle:
+            summaries = handle.family_summaries()
+    if as_json:
+        typer.echo(json.dumps([s.model_dump() for s in summaries], indent=2))
+        return
+    if not summaries:
+        typer.echo("No families registered.")
+        return
+    headers = ("family", "created", "registrations", "latest", "trials", "status")
+    rows = [
+        (
+            s.family_id,
+            s.created_at,
+            str(s.registrations),
+            s.latest_registration,
+            str(s.trials),
+            s.status,
+        )
+        for s in summaries
+    ]
+    _print_table(headers, rows)
+
+
 @ledger_app.command("ls")
 @ledger_app.command("list", hidden=True)
 @handle_errors
@@ -102,8 +152,14 @@ def ledger_ls(
     ledger: LedgerPath = DEFAULT_LEDGER,
     as_json: AsJson = False,
     limit: Annotated[int | None, typer.Option(min=1, help="Show only the newest runs.")] = None,
+    families: Annotated[
+        bool, typer.Option("--families", help="List hypothesis families instead of runs.")
+    ] = False,
 ) -> None:
-    """List recorded runs, oldest first."""
+    """List recorded runs, oldest first, or the hypothesis families with --families."""
+    if families:
+        _ledger_ls_families(ledger, as_json)
+        return
     records: list[RunRecord] = []
     if ledger.is_file():
         with Ledger(ledger) as handle:
@@ -128,17 +184,7 @@ def ledger_ls(
         )
         for r in records
     ]
-    table = Table(box=box.SIMPLE_HEAD, pad_edge=False)
-    needed = 0
-    for index, header in enumerate(headers):
-        # Identifiers must never be truncated, so every column keeps its full width.
-        widest = max(len(header), *(len(row[index]) for row in rows))
-        table.add_column(header, no_wrap=True, min_width=widest)
-        needed += widest + 3
-    for row in rows:
-        table.add_row(*row)
-    console = Console(highlight=False, width=max(_console().width, needed))
-    console.print(table)
+    _print_table(headers, rows)
 
 
 @ledger_app.command("show")
@@ -155,9 +201,7 @@ def ledger_show(
     if as_json:
         typer.echo(json.dumps(data, indent=2))
         return
-    width = max(len(key) for key in data)
-    for key, value in data.items():
-        typer.echo(f"{key.ljust(width)}  {value if value is not None else '-'}")
+    _print_fields(data)
 
 
 @ledger_app.command("check")
@@ -166,12 +210,128 @@ def ledger_check(ledger: LedgerPath = DEFAULT_LEDGER) -> None:
     """Verify the hash chain of the whole ledger."""
     with _open_existing(ledger) as handle:
         problems = handle.verify_chain()
-        count = len(handle)
+        runs = len(handle)
+        families = len(handle.list_families())
+        registrations = len(handle.list_registrations())
     if problems:
         for problem in problems:
             typer.echo(problem, err=True)
         raise typer.Exit(code=1)
-    typer.echo(f"Ledger intact: {count} runs, hash chain verified.")
+    typer.echo(
+        f"Ledger intact: {runs} runs, {families} families, {registrations} registrations, "
+        "hash chain verified."
+    )
+
+
+def _registration_json(registration: Registration) -> str:
+    return json.dumps(registration.model_dump(mode="json"), indent=2)
+
+
+@hypothesis_app.command("register")
+@handle_errors
+def hypothesis_register(
+    file: Annotated[Path, typer.Argument(help="Registration file (JSON, see ADR 0006).")],
+    ledger: LedgerPath = DEFAULT_LEDGER,
+    as_json: AsJson = False,
+) -> None:
+    """Record a pre-registration in the ledger before any confirmatory run."""
+    source = load_registration(file)
+    with Ledger(ledger) as handle:
+        registration = handle.register(source)
+    if as_json:
+        typer.echo(_registration_json(registration))
+        return
+    typer.echo(f"registered {registration.registration_id}")
+    _print_fields(
+        {
+            "family": registration.family,
+            "supersedes": registration.supersedes,
+            "hypotheses": len(registration.hypotheses),
+            "max_trials": registration.max_trials,
+            "content_hash": registration.content_hash,
+            "record_hash": short_hash(registration.record_hash),
+        }
+    )
+
+
+@hypothesis_app.command("ls")
+@handle_errors
+def hypothesis_ls(
+    ledger: LedgerPath = DEFAULT_LEDGER,
+    as_json: AsJson = False,
+    family: Annotated[str | None, typer.Option(help="Show only this family.")] = None,
+) -> None:
+    """List registrations, oldest first."""
+    registrations: list[Registration] = []
+    if ledger.is_file():
+        with Ledger(ledger) as handle:
+            registrations = handle.list_registrations(family=family)
+    if as_json:
+        typer.echo(json.dumps([r.model_dump(mode="json") for r in registrations], indent=2))
+        return
+    if not registrations:
+        typer.echo("No registrations recorded.")
+        return
+    headers = ("registration", "family", "created", "max_trials", "supersedes", "title")
+    rows = [
+        (
+            r.registration_id,
+            r.family,
+            r.created_at,
+            str(r.max_trials),
+            r.supersedes or "-",
+            r.title,
+        )
+        for r in registrations
+    ]
+    _print_table(headers, rows)
+
+
+@hypothesis_app.command("show")
+@handle_errors
+def hypothesis_show(
+    registration_id: Annotated[str, typer.Argument(help="Registration id, e.g. reg-20261207-01.")],
+    ledger: LedgerPath = DEFAULT_LEDGER,
+    as_json: AsJson = False,
+) -> None:
+    """Show one registration in full."""
+    with _open_existing(ledger) as handle:
+        r = handle.get_registration(registration_id)
+    if as_json:
+        typer.echo(_registration_json(r))
+        return
+    _print_fields(
+        {
+            "registration_id": r.registration_id,
+            "family": r.family,
+            "title": r.title,
+            "created_at": r.created_at,
+            "supersedes": r.supersedes,
+            "max_trials": r.max_trials,
+            "content_hash": r.content_hash,
+            "record_hash": r.record_hash,
+        }
+    )
+    typer.echo("hypotheses:")
+    for h in r.hypotheses:
+        typer.echo(f"  {h.id} ({h.direction}, {h.primary_metric}): {h.statement}")
+        typer.echo(f"    baselines: {', '.join(h.baselines)}")
+    typer.echo("grid:")
+    for name in sorted(r.grid.parameters):
+        values = ", ".join(
+            json.dumps(v) if isinstance(v, str) else str(v) for v in r.grid.parameters[name]
+        )
+        typer.echo(f"  {name}: {values}")
+    scope = r.data_scope
+    typer.echo("data_scope:")
+    typer.echo(f"  provider: {scope.provider}")
+    typer.echo(f"  symbol: {scope.symbol}")
+    for label, period in (("calibration", scope.calibration), ("evaluation", scope.evaluation)):
+        typer.echo(f"  {label}: {period.start.isoformat()} to {period.end.isoformat()}")
+    typer.echo(f"  manifest_hash: {scope.manifest_hash}")
+    typer.echo("analysis:")
+    for key, value in r.analysis.model_dump().items():
+        typer.echo(f"  {key}: {value}")
 
 
 @data_app.command("inspect")
