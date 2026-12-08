@@ -41,6 +41,19 @@ Systokardia is a local-first research platform. One Python core holds all logic.
 | `pack.cardio` | Survival analysis, calibration, decision curves, claims simulation, fairness audit, model cards |
 | `cli`, `tui`, `api` | Front ends over the core |
 
+## Bars
+
+`data.bars` builds bars from trades in chunks and keeps its state between chunks, so the bars are the same for any chunking, down to the last bit (sums run trade by trade in source order). The output table has the bar index, start and close time (int64 microseconds UTC, the times of the first and last trade), open, high, low, close, volume, dollar volume, trade count, and the first and last aggregate trade id.
+
+- **Volume and dollar bars** close on the first trade at which the summed quantity, or the summed price times quantity, reaches the threshold. A trade is never split.
+- **Time bars** group trades by UTC clock bucket `[k * seconds, (k + 1) * seconds)`; `seconds` must divide a day. A bucket without trades gets no bar and is reported as a gap.
+- **Tick imbalance bars** close on the first trade at which `|theta| >= E[T] * |E[b]|`, with `theta` the sum of trade signs in the bar. `E[T]` is clamped to `[min_expected_ticks, max_expected_ticks]` and `|E[b]|` has the floor `min_abs_imbalance`. The threshold is fixed while a bar is open. At each close, `E[T]` and `E[b]` move towards the bar length and `theta` over the bar length with EWMA weight `2 / (span + 1)`. Initial values are config.
+- **Trade signs**: `is_buyer_maker` true means the seller was the aggressor, sign -1, else +1. The tick rule uses the sign of the price change, the previous sign when the price is unchanged, and 0 before the first change. Sign rule `auto` picks the tick rule when `is_buyer_maker` has any empty value in the input, decided over the whole input before building, and the resolved rule is what is hashed and recorded.
+- Thresholds are config (they enter the config hash) and are never fitted on the trades being built. `suggest_threshold` works only on a calibration segment passed in: never pass evaluation data to it (ADR 0005 decision 2).
+- What is left at the end is the partial bar. It is reported and never emitted as a bar. For time bars the last bucket is always partial.
+
+`data bars` reads a range of cached months as one stream, so state carries across month boundaries and a bar spanning two months stays whole. The bar dataset is named `bars-<kind>-<8 hex>` after its identity, the SHA-256 of the bar config, the ordered source months with their content hashes, and the range. It is stored one file per UTC month of the close time, each with a dataset record that carries the identity, config, sources and report.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
@@ -71,6 +84,7 @@ systokardia data fetch --provider <name> --symbol <S> --month <yyyy-mm>
 systokardia data ls | query <sql> --dataset <p/s/d> | inspect <csv>
 systokardia data manifest --dataset <p/s/d> --month <m>... --title <t> --out <file>
 systokardia data verify-manifest <file> [--dir <downloads>]
+systokardia data bars --dataset <p/s/d> --from <m> --to <m> (--kind <k> --threshold <x> | --seconds <s> | --config <file>)
 systokardia ecg run <dataset> --window --step
 systokardia validate cpcv <run>
 systokardia risk var <dataset> --method --level
