@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from pydantic import ValidationError
 from rich import box
 from rich.console import Console
 from rich.table import Table
@@ -29,6 +30,14 @@ from systokardia.data import (
     NormalizationReport,
     inspect_aggtrades,
     query_parquet,
+)
+from systokardia.data.bar_datasets import DEFAULT_BATCH_ROWS, build_bar_dataset
+from systokardia.data.bars import (
+    BarConfig,
+    DollarBarConfig,
+    TimeBarConfig,
+    VolumeBarConfig,
+    parse_bar_config,
 )
 from systokardia.data.binance_vision import BinanceVisionProvider
 from systokardia.data.fetch import PoliteFetcher
@@ -657,6 +666,126 @@ def data_fetch(
         typer.echo(f"{name.ljust(width)}  {value}")
     for warning in NormalizationReport.model_validate(record.report).warnings():
         typer.echo(f"warning: {warning}")
+
+
+BAR_KINDS = ("time", "volume", "dollar", "tick-imbalance")
+
+
+def _bar_config(
+    kind: str | None, threshold: float | None, seconds: int | None, config: Path | None
+) -> BarConfig:
+    if config is not None:
+        if kind is not None or threshold is not None or seconds is not None:
+            raise DataError("give either --config or --kind with its settings, not both")
+        try:
+            data = json.loads(config.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise DataError(f"cannot read bar config {config}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise DataError(f"bar config {config} must be a JSON object")
+        try:
+            return parse_bar_config(data)
+        except ValidationError as exc:
+            raise DataError(f"bar config {config} is not valid: {exc}") from exc
+    if kind is None:
+        raise DataError(f"give --kind ({', '.join(BAR_KINDS)}) or --config")
+    try:
+        if kind == "time":
+            if seconds is None or threshold is not None:
+                raise DataError("time bars take --seconds and no --threshold")
+            return TimeBarConfig(seconds=seconds)
+        if kind in ("volume", "dollar"):
+            if threshold is None or seconds is not None:
+                raise DataError(f"{kind} bars take --threshold and no --seconds")
+            if kind == "volume":
+                return VolumeBarConfig(threshold=threshold)
+            return DollarBarConfig(threshold=threshold)
+    except ValidationError as exc:
+        raise DataError(f"bar settings are not valid: {exc}") from exc
+    if kind == "tick-imbalance":
+        raise DataError("tick imbalance bars have several settings; give them with --config")
+    raise DataError(f"unknown bar kind {kind!r}; use one of {', '.join(BAR_KINDS)}")
+
+
+@data_app.command("bars")
+@handle_errors
+def data_bars(
+    dataset: Annotated[str, typer.Option("--dataset", help="Trades, PROVIDER/SYMBOL/DATASET.")],
+    start: Annotated[str, typer.Option("--from", help="First month, yyyy-mm.")],
+    end: Annotated[str, typer.Option("--to", help="Last month, yyyy-mm.")],
+    kind: Annotated[
+        str | None, typer.Option("--kind", help=f"Bar kind: {', '.join(BAR_KINDS)}.")
+    ] = None,
+    threshold: Annotated[
+        float | None, typer.Option("--threshold", help="Volume or dollar threshold.")
+    ] = None,
+    seconds: Annotated[
+        int | None, typer.Option("--seconds", help="Time bar length; must divide a day.")
+    ] = None,
+    config: Annotated[
+        Path | None,
+        typer.Option("--config", dir_okay=False, help="Bar config as a JSON file (any kind)."),
+    ] = None,
+    batch_rows: Annotated[
+        int, typer.Option("--batch-rows", min=1, help="Trades read per chunk.")
+    ] = DEFAULT_BATCH_ROWS,
+    home: HomePath = None,
+    ledger: LedgerPath = None,
+    as_json: AsJson = False,
+) -> None:
+    """Build bars over a range of cached trade months and store them, one file per month.
+
+    Thresholds are given, never fitted on these trades. The months are read as one stream, so
+    bars that span a month boundary stay whole. The partial bar at the end is reported only.
+    """
+    bar_config = _bar_config(kind, threshold, seconds, config)
+    provider, symbol, source = _dataset_parts(dataset)
+    ledger = _ledger_path(ledger, home)
+    data_home = DataHome.resolve(home)
+    with _open_existing(ledger) as handle:
+        build = build_bar_dataset(
+            data_home,
+            handle,
+            provider=provider,
+            symbol=symbol,
+            dataset=source,
+            start=start,
+            end=end,
+            config=bar_config,
+            batch_rows=batch_rows,
+        )
+    report = build.report
+    if as_json:
+        payload = {
+            "status": "built" if build.created else "exists",
+            "dataset": f"{provider}/{symbol}/{build.name}",
+            "identity": build.identity,
+            "config": build.config.model_dump(mode="json"),
+            "report": report.model_dump(mode="json"),
+            "records": [r.model_dump(mode="json") for r in build.records],
+        }
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    if not build.created:
+        typer.echo(f"{provider}/{symbol}/{build.name} is already built; nothing written.")
+    facts = {
+        "dataset": f"{provider}/{symbol}/{build.name}",
+        "identity": short_hash(build.identity),
+        "range": f"{start} to {end}",
+        "trades": f"{report.trades:,}",
+        "bars": f"{report.bars:,}",
+    }
+    if report.sign_rule:
+        facts["sign rule"] = report.sign_rule
+    if report.partial:
+        facts["partial bar"] = f"{report.partial.trade_count:,} trades, not counted as a bar"
+    if report.kind == "time":
+        facts["gaps"] = f"{report.gap_count:,} ({report.empty_buckets:,} empty buckets)"
+    width = max(len(name) for name in facts)
+    for name, value in facts.items():
+        typer.echo(f"{name.ljust(width)}  {value}")
+    for record in build.records:
+        typer.echo(f"{record.period}  {record.row_count:>8,} bars  {record.dataset_id}")
 
 
 @data_app.command("manifest")
