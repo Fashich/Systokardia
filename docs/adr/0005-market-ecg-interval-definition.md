@@ -34,3 +34,10 @@ The PRD (section 7.1) maps a heartbeat to an information-driven bar and an RR in
 - The raw-seconds variant and any extra z thresholds increase the trial count, which the Deflated Sharpe Ratio then charges for.
 - If the analogy produces no signal, the definitions stay valid and the null result is reported as is.
 - A third source of intervals (on-chain swap events, ADR 0009) needs its own definition as an amendment to this ADR before use.
+
+## Clarifications from implementation
+
+- **Bar times (P1-05).** For every bar kind, the start and close time are the times of the first and the last trade in the bar. Time bars use UTC buckets only to decide which trades belong together; the interval of decision 3 is therefore always measured between trade times.
+- **Threshold helper (P1-05).** `suggest_threshold(calibration_segment, target_bars_per_day)` divides the segment's total measure (dollar volume by default) by the number of UTC calendar days from its first to its last trade, empty days included, and then by the target. It sees only the segment it is given.
+- **Tick imbalance bars (P1-05).** The definition follows Lopez de Prado with expectations updated once per bar: `E[T]` and `E[b]` are EWMAs over bars of the bar length and of the mean sign per trade in the bar, with weight `2 / (span + 1)`. `E[T]` is clamped to configured bounds and `|E[b]|` has a configured floor, so the threshold cannot collapse to one trade or grow without limit. Under the tick rule, trades before the first price change get sign 0.
+- **Ranges (P1-05).** Bars over several months are built as one stream: no reset at month boundaries, a bar across a boundary stays whole, and only the bar left open at the end of the range is partial.
