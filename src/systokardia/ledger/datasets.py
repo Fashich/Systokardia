@@ -17,6 +17,9 @@ class DatasetInput(BaseModel):
     """What the caller states about a cached dataset. The ledger adds id, time and hashes.
 
     ``content_hash`` is the dataset's identity; ``file_hash`` only detects a damaged cache file.
+    ``provenance`` holds what the provider states about the source: terms version and date,
+    access date, source URLs and how the file was read (ADR 0004). It is empty for tables that
+    did not come from a provider.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -32,6 +35,7 @@ class DatasetInput(BaseModel):
     table_schema: dict[str, Any]
     normalization_version: int = Field(ge=1)
     report: dict[str, Any]
+    provenance: dict[str, Any] = Field(default_factory=dict)
 
 
 class DatasetRecord(DatasetInput):

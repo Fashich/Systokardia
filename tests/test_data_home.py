@@ -138,3 +138,15 @@ def test_listing_skips_folders_with_invalid_names(tmp_path: Path) -> None:
     stray.parent.mkdir(parents=True)
     stray.write_bytes(b"ignored")
     assert home.list_parquet() == []
+
+
+def test_raw_path_follows_the_layout(tmp_path: Path) -> None:
+    home = DataHome.resolve(tmp_path / "home")
+    assert home.raw_path("prov", "SYM", "trades", "SYM-trades-2024-01.zip") == (
+        home.raw_dir / "prov" / "SYM" / "trades" / "SYM-trades-2024-01.zip"
+    )
+    for bad in ("../x.zip", "a/b.zip", ".hidden", "", "a\b.zip", "x" * 129):
+        with pytest.raises(DataError, match="file name"):
+            home.raw_path("prov", "SYM", "trades", bad)
+    with pytest.raises(DataError, match="provider"):
+        home.raw_path("../p", "SYM", "trades", "x.zip")

@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 import polars as pl
 import pyarrow.parquet as pq
@@ -141,6 +141,7 @@ def store_dataset(
     dataset: str,
     period: str,
     source_hashes: Mapping[str, str] | None = None,
+    provenance: Mapping[str, Any] | None = None,
     compression: str = "zstd",
     now: datetime | None = None,
 ) -> DatasetRecord:
@@ -169,6 +170,7 @@ def store_dataset(
             table_schema=schema.describe(),
             normalization_version=NORMALIZATION_VERSION,
             report=report.model_dump(mode="json"),
+            provenance=dict(provenance or {}),
         ),
         now=now,
     )

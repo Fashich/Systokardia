@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -310,3 +311,37 @@ def test_an_identical_record_after_a_different_one_is_not_appended(tmp_path: Pat
         changed = ledger.record_dataset(dataset_input(content_hash="cc" * 32), now=DAY1)
         assert ledger.record_dataset(dataset_input(), now=DAY2) == first
         assert ledger.list_datasets() == [first, changed]
+
+
+def _stored_manifest(path: Path, dataset_id: str) -> str:
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        row = conn.execute(
+            "SELECT manifest_json FROM datasets WHERE dataset_id = ?", (dataset_id,)
+        ).fetchone()
+    return str(row[0])
+
+
+def test_provenance_is_stored_and_read_back(tmp_path: Path) -> None:
+    provenance = {"terms": {"version": "0.1"}, "access_date": "2026-12-08"}
+    with Ledger(tmp_path / "l.sqlite") as handle:
+        record = handle.record_dataset(dataset_input(provenance=provenance), now=DAY1)
+        assert handle.get_dataset(record.dataset_id).provenance == provenance
+        assert handle.verify_chain() == []
+    assert '"provenance"' in _stored_manifest(tmp_path / "l.sqlite", record.dataset_id)
+
+
+def test_records_without_provenance_keep_their_earlier_bytes(tmp_path: Path) -> None:
+    with Ledger(tmp_path / "l.sqlite") as handle:
+        record = handle.record_dataset(dataset_input(), now=DAY1)
+    stored = _stored_manifest(tmp_path / "l.sqlite", record.dataset_id)
+    assert "provenance" not in stored
+    assert record.provenance == {}
+
+
+def test_provenance_counts_as_a_stated_field(tmp_path: Path) -> None:
+    with Ledger(tmp_path / "l.sqlite") as handle:
+        first = handle.record_dataset(dataset_input(provenance={"a": 1}), now=DAY1)
+        again = handle.record_dataset(dataset_input(provenance={"a": 1}), now=DAY1)
+        other = handle.record_dataset(dataset_input(provenance={"a": 2}), now=DAY1)
+    assert again.dataset_id == first.dataset_id
+    assert other.dataset_id != first.dataset_id

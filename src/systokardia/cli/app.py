@@ -23,7 +23,22 @@ from systokardia.core import (
     short_hash,
 )
 from systokardia.core.selftest import SELFTEST_SEED, report_dict
-from systokardia.data import HOME_ENV, DataHome, inspect_aggtrades, query_parquet
+from systokardia.data import (
+    HOME_ENV,
+    DataHome,
+    NormalizationReport,
+    inspect_aggtrades,
+    query_parquet,
+)
+from systokardia.data.binance_vision import BinanceVisionProvider
+from systokardia.data.fetch import PoliteFetcher
+from systokardia.data.manifest import (
+    load_manifest,
+    manifest_from_records,
+    verify_manifest,
+    write_manifest,
+)
+from systokardia.data.provider import Fetcher, MarketDataProvider, store_provider_dataset
 from systokardia.ledger import (
     DatasetRecord,
     Ledger,
@@ -550,6 +565,177 @@ def data_ls(
     )
 
 
+def _dataset_parts(dataset: str) -> tuple[str, str, str]:
+    parts = dataset.split("/")
+    if len(parts) != 3:
+        raise DataError(f"--dataset must be PROVIDER/SYMBOL/DATASET, got {dataset!r}")
+    return parts[0], parts[1], parts[2]
+
+
+#: Providers the CLI can fetch from. Each builds its provider from a data home and a fetcher.
+PROVIDERS: dict[str, Callable[[DataHome, Fetcher], MarketDataProvider]] = {
+    "binance-vision": BinanceVisionProvider,
+}
+
+
+def _fetcher() -> Fetcher:
+    """The network layer for ``data fetch``: sequential, rate-limited, retrying."""
+    return PoliteFetcher()
+
+
+def _latest_record(ledger: Path, key: tuple[str, str, str, str]) -> DatasetRecord | None:
+    if not ledger.is_file():
+        return None
+    with Ledger(ledger) as handle:
+        found = [
+            r for r in handle.list_datasets() if (r.provider, r.symbol, r.dataset, r.period) == key
+        ]
+    return found[-1] if found else None
+
+
+@data_app.command("fetch")
+@handle_errors
+def data_fetch(
+    provider: Annotated[str, typer.Option("--provider", help="Provider, e.g. binance-vision.")],
+    symbol: Annotated[str, typer.Option("--symbol", help="Symbol, e.g. BTCUSDT.")],
+    month: Annotated[str, typer.Option("--month", help="Month to fetch, yyyy-mm.")],
+    home: HomePath = None,
+    ledger: LedgerPath = None,
+    as_json: AsJson = False,
+) -> None:
+    """Download one month, verify its checksum, normalize it, cache it and record it.
+
+    Files are fetched once: a month already in the Parquet cache is not fetched again, and a
+    verified download in the raw cache is reused.
+    """
+    if provider not in PROVIDERS:
+        raise DataError(f"unknown provider {provider!r}; use one of {', '.join(PROVIDERS)}")
+    ledger = _ledger_path(ledger, home)
+    data_home = DataHome.resolve(home)
+    source = PROVIDERS[provider](data_home, _fetcher())
+    symbol = symbol.upper()
+    key = (provider, symbol, source.dataset, month)
+    if data_home.parquet_path(*key).exists():
+        record = _latest_record(ledger, key)
+        if as_json:
+            payload = {
+                "status": "cached",
+                "record": record.model_dump(mode="json") if record else None,
+            }
+            typer.echo(json.dumps(payload, indent=2))
+        else:
+            typer.echo(
+                f"{provider}/{symbol}/{source.dataset} {month} is already cached; nothing fetched "
+                f"(record {record.dataset_id if record else 'none'})."
+            )
+        return
+    dataset = source.open(symbol, month)
+    data_home.ensure()
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with Ledger(ledger) as handle:
+        record = store_provider_dataset(data_home, handle, dataset)
+    if as_json:
+        typer.echo(
+            json.dumps({"status": "fetched", "record": record.model_dump(mode="json")}, indent=2)
+        )
+        return
+    meta = dataset.meta
+    terms = meta.terms
+    facts = {
+        "dataset": f"{record.provider}/{record.symbol}/{record.dataset} {record.period}",
+        "record": record.dataset_id,
+        "rows": f"{record.row_count:,}",
+        "content": short_hash(record.content_hash),
+        "time unit": f"{meta.details['time_unit']} (detected from the file)",
+        "header row": "yes" if meta.details["header"] else "no",
+        "terms": f"{terms.title} {terms.version} ({terms.date}), {terms.license}",
+    }
+    for source_file in meta.sources:
+        facts["source"] = f"{source_file.name} {short_hash(source_file.sha256)}"
+    width = max(len(name) for name in facts)
+    for name, value in facts.items():
+        typer.echo(f"{name.ljust(width)}  {value}")
+    for warning in NormalizationReport.model_validate(record.report).warnings():
+        typer.echo(f"warning: {warning}")
+
+
+@data_app.command("manifest")
+@handle_errors
+def data_manifest(
+    dataset: Annotated[str, typer.Option("--dataset", help="PROVIDER/SYMBOL/DATASET.")],
+    months: Annotated[
+        list[str], typer.Option("--month", help="Month to include, yyyy-mm. Repeat for more.")
+    ],
+    title: Annotated[str, typer.Option("--title", help="Name of the case-study dataset.")],
+    out: Annotated[Path, typer.Option("--out", dir_okay=False, help="Manifest file to write.")],
+    home: HomePath = None,
+    ledger: LedgerPath = None,
+) -> None:
+    """Write a manifest (source file names and SHA-256) from recorded months."""
+    provider, symbol, name = _dataset_parts(dataset)
+    ledger = _ledger_path(ledger, home)
+    records = []
+    for month in months:
+        record = _latest_record(ledger, (provider, symbol, name, month))
+        if record is None:
+            raise DataError(f"no dataset record for {dataset} {month}; fetch it first")
+        records.append(record)
+    path = write_manifest(manifest_from_records(title, records), out)
+    typer.echo(f"wrote {path} with {len(records)} month{'' if len(records) == 1 else 's'}")
+
+
+@data_app.command("verify-manifest")
+@handle_errors
+def data_verify_manifest(
+    manifest: Annotated[Path, typer.Argument(help="Manifest file (JSON).")],
+    directory: Annotated[
+        Path | None,
+        typer.Option("--dir", file_okay=False, help="Folder of downloaded files, by name."),
+    ] = None,
+    home: HomePath = None,
+    as_json: AsJson = False,
+) -> None:
+    """Check downloaded source files against a manifest. Exit code 1 if any file differs."""
+    loaded = load_manifest(manifest)
+    if directory is not None:
+        checks = verify_manifest(loaded, directory=directory)
+    else:
+        checks = verify_manifest(loaded, home=DataHome.resolve(home))
+    if as_json:
+        typer.echo(
+            json.dumps(
+                [
+                    {
+                        "name": c.name,
+                        "path": str(c.path),
+                        "status": c.status,
+                        "expected": c.expected,
+                        "actual": c.actual,
+                    }
+                    for c in checks
+                ],
+                indent=2,
+            )
+        )
+    else:
+        _print_table(
+            ["file", "status", "expected", "actual"],
+            [
+                [
+                    c.name,
+                    c.status,
+                    short_hash(c.expected),
+                    short_hash(c.actual) if c.actual else "-",
+                ]
+                for c in checks
+            ],
+        )
+        good = sum(c.status == "ok" for c in checks)
+        typer.echo(f"{good} of {len(checks)} files match the manifest")
+    if any(c.status != "ok" for c in checks):
+        raise typer.Exit(code=1)
+
+
 @data_app.command("query")
 @handle_errors
 def data_query(
@@ -562,10 +748,7 @@ def data_query(
     as_json: AsJson = False,
 ) -> None:
     """Run a read-only SQL query over one cached dataset (every period)."""
-    parts = dataset.split("/")
-    if len(parts) != 3:
-        raise DataError(f"--dataset must be PROVIDER/SYMBOL/DATASET, got {dataset!r}")
-    files = DataHome.resolve(home).dataset_files(*parts)
+    files = DataHome.resolve(home).dataset_files(*_dataset_parts(dataset))
     if not files:
         raise DataError(f"no files for {dataset} in the cache")
     result = query_parquet(sql, {"data": files})
