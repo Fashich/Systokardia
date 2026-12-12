@@ -62,7 +62,7 @@ Systokardia is a local-first research platform. One Python core holds all logic.
 4. Results and metrics are computed by the core modules.
 5. The ledger appends one immutable record: run id, timestamp, dataset hashes, config hash, seed, package versions, git commit, metrics.
 6. The trial count of the run's hypothesis family is read from the ledger, and the validation module uses it for the Deflated Sharpe Ratio.
-7. `ledger verify <run>` re-executes a run and compares result hashes.
+7. `ledger verify <run>` checks the hash chain, re-executes the run from its stored config, seed and cached datasets, and compares the result hash and every metric with the record. Only run kinds with a registered runner (`systokardia.runs`) can be re-executed; others are reported as not re-executable. A completed re-execution is recorded as a `verify` run, which never counts as a trial. A changed code version is shown as a warning. Exit codes: 0 pass, 1 fail or broken chain, 2 not re-executable.
 
 ## Design rules
 
@@ -125,7 +125,7 @@ Systokardia/
   LICENSE
   docs/            architecture, methodology, data sources, adr/
   src/systokardia/
-    core/  data/  ecg/  ectopic/  validation/  risk/  ledger/
+    core/  data/  ecg/  ectopic/  validation/  risk/  ledger/  runs/
     pack/market/  pack/cardio/
     cli/  tui/  api/
   web/
