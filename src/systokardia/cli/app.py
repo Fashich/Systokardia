@@ -16,6 +16,7 @@ from rich.table import Table
 
 from systokardia import __version__
 from systokardia.core import (
+    ConfigError,
     DataError,
     LedgerError,
     SystokardiaError,
@@ -56,6 +57,7 @@ from systokardia.data.provider import (
     store_provider_dataset,
     store_table_dataset,
 )
+from systokardia.data.synthetic import PROVIDER, SyntheticConfig, build_synthetic_dataset
 from systokardia.ledger import (
     DatasetRecord,
     Ledger,
@@ -768,6 +770,53 @@ def data_fixture(
     typer.echo(f"Wrote a verbatim slice with its checksum and notice to {out}:")
     for path in written:
         typer.echo(f"  {path.name}")
+
+
+@data_app.command("synthetic")
+@handle_errors
+def data_synthetic(
+    config: Annotated[
+        Path, typer.Option("--config", dir_okay=False, help="Synthetic dataset config (JSON).")
+    ],
+    home: HomePath = None,
+    ledger: LedgerPath = None,
+    as_json: AsJson = False,
+) -> None:
+    """Generate a synthetic trade dataset with known truth and store it, marked synthetic.
+
+    For tests and known-answer checks only: synthetic data is never exported or shown as market
+    data (ADR 0009 decision 6).
+    """
+    try:
+        parsed = SyntheticConfig.model_validate_json(config.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise DataError(f"cannot read {config}: {exc.strerror or exc}") from exc
+    except ValidationError as exc:
+        raise ConfigError(f"invalid synthetic config {config}: {exc}") from exc
+    ledger = _ledger_path(ledger, home)
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with Ledger(ledger) as handle:
+        built = build_synthetic_dataset(DataHome.resolve(home), handle, parsed)
+    if as_json:
+        payload = {
+            "synthetic": True,
+            "created": built.created,
+            "name": built.name,
+            "config_hash": parsed.digest(),
+            "truth": built.truth,
+            "records": [r.model_dump(mode="json") for r in built.records],
+        }
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    typer.echo(
+        "warning: synthetic data, for tests and known-answer checks only; it is never exported "
+        "or shown as market data."
+    )
+    state = "stored" if built.created else "already stored; nothing written"
+    typer.echo(f"{PROVIDER}/{parsed.symbol}/{built.name}: {state}")
+    typer.echo(f"config  {short_hash(parsed.digest())}")
+    for record in built.records:
+        typer.echo(f"{record.period}  {record.row_count:,} rows  record {record.dataset_id}")
 
 
 BAR_KINDS = ("time", "volume", "dollar", "tick-imbalance")

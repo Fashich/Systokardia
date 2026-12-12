@@ -117,8 +117,8 @@ def test_registry_rejects_duplicates_and_bad_names() -> None:
         reg.register("", draws)
 
 
-def test_default_registry_has_selftest_only() -> None:
-    assert DEFAULT_RUNNERS.kinds() == ("selftest",)
+def test_default_registry_has_the_re_executable_kinds() -> None:
+    assert DEFAULT_RUNNERS.kinds() == ("selftest", "synthetic-zero-edge")
 
 
 # ---------------------------------------------------------------- pass, fail, diff
