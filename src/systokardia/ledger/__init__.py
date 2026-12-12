@@ -21,13 +21,14 @@ from systokardia.ledger.registration import (
     RegistrationInput,
     load_registration,
 )
-from systokardia.ledger.store import GENESIS_HASH, Ledger
+from systokardia.ledger.store import GENESIS_HASH, ChainEntry, Ledger
 
 __all__ = [
     "COUNTED_RUN_KINDS",
     "GENESIS_HASH",
     "UNCOUNTED_RUN_KINDS",
     "Analysis",
+    "ChainEntry",
     "DataScope",
     "DatasetInput",
     "DatasetRecord",
