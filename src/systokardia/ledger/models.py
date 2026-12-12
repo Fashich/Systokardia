@@ -59,9 +59,12 @@ class RunInput(BaseModel):
         if (kind == "abandoned") != (self.reason is not None):
             raise ValueError("a reason is required for abandoned runs and only for them")
         known_answer_family = (self.family or "").startswith(KNOWN_ANSWER_PREFIX)
-        if (kind == "known_answer") != known_answer_family:
+        if (kind == "known_answer" and not known_answer_family) or (
+            known_answer_family and kind not in ("known_answer", "verify")
+        ):
             raise ValueError(
-                f"known_answer runs belong to {KNOWN_ANSWER_PREFIX}* families, and only they do"
+                f"known_answer runs belong to {KNOWN_ANSWER_PREFIX}* families, which hold only "
+                "known_answer runs and their verify runs"
             )
         if self.registration_id is not None and kind not in REGISTERED_RUN_KINDS:
             raise ValueError(f"run kind {kind} cannot name a registration")
