@@ -12,6 +12,7 @@ Raw third-party data is never committed to this repository. Local caches live in
 | Cardiac signal | PhysioNet open-access ECG databases | Verify the HRV implementation (FR-E6) | To verify | Not yet |
 | Cardiovascular outcomes | Public-use survey data with linked mortality follow-up | Survival analysis (Phase 2) | To verify | Not yet |
 | Cardiovascular classification | UCI heart disease datasets | Classification baseline only | To verify | Not yet |
+| Test data | Synthetic generators in this repository (`data synthetic`) | Known-answer tests of estimators and detectors; never published (ADR 0009 decision 6) | Not applicable | Not applicable |
 | Insurance portfolio | Synthetic generator in this repository | Claims simulation (Phase 2) | Not applicable | Not applicable |
 
 ## Binance Vision spot aggTrades
