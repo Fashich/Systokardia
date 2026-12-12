@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -40,9 +40,15 @@ GRIDS = st.builds(
 TEXT = st.text(
     alphabet=string.ascii_letters + string.digits + " .,-é", min_size=1, max_size=20
 ).filter(str.strip)
+#: Characters of a family slug; any non-empty string of them up to 40 long is a valid id.
+FAMILY_CHARS = string.ascii_lowercase + string.digits + "-"
 HYPOTHESES = st.builds(
     Hypothesis,
-    id=st.from_regex(r"[A-Za-z0-9][A-Za-z0-9_-]{0,9}", fullmatch=True),
+    id=st.builds(
+        str.__add__,
+        st.sampled_from(string.ascii_letters + string.digits),
+        st.text(alphabet=string.ascii_letters + string.digits + "_-", max_size=9),
+    ),
     statement=TEXT,
     primary_metric=TEXT,
     direction=st.sampled_from(["greater", "less", "two-sided"]),
@@ -64,9 +70,16 @@ def registrations(draw: st.DrawFn) -> RegistrationInput:
     )
     grid = draw(GRIDS)
     return RegistrationInput(
-        family=draw(st.from_regex(r"[a-z0-9-]{1,40}", fullmatch=True)),
+        family=draw(st.text(alphabet=FAMILY_CHARS, min_size=1, max_size=40)),
         title=draw(TEXT),
-        supersedes=draw(st.none() | st.from_regex(r"reg-[0-9]{8}-[0-9]{2}", fullmatch=True)),
+        supersedes=draw(
+            st.none()
+            | st.builds(
+                "reg-{:08d}-{:02d}".format,
+                st.integers(min_value=0, max_value=99_999_999),
+                st.integers(min_value=0, max_value=99),
+            )
+        ),
         hypotheses=tuple(
             draw(st.lists(HYPOTHESES, min_size=1, max_size=3, unique_by=lambda h: h.id))
         ),
@@ -76,7 +89,7 @@ def registrations(draw: st.DrawFn) -> RegistrationInput:
             "symbol": draw(TEXT),
             "calibration": {"start": days[0], "end": days[1]},
             "evaluation": {"start": days[2], "end": days[3]},
-            "manifest_hash": draw(st.text(alphabet="0123456789abcdef", min_size=64, max_size=64)),
+            "manifest_hash": f"{draw(st.integers(min_value=0, max_value=2**256 - 1)):064x}",
         },
         analysis={
             "split": draw(TEXT),
@@ -321,6 +334,10 @@ def test_grid_size_is_the_product_of_value_counts(grid: Grid) -> None:
     ]
 
 
+# registrations() builds and validates a whole registration per example. Under coverage that
+# is slow enough to trip Hypothesis' too_slow health check, which only measures generation
+# speed; the number of examples and every assertion stay as they are.
+@settings(suppress_health_check=[HealthCheck.too_slow])
 @given(registrations())
 def test_canonical_json_round_trip(registration: RegistrationInput) -> None:
     text = canonical_json(registration)
@@ -330,6 +347,10 @@ def test_canonical_json_round_trip(registration: RegistrationInput) -> None:
     assert again.content_hash() == registration.content_hash()
 
 
+# registrations() builds and validates a whole registration per example. Under coverage that
+# is slow enough to trip Hypothesis' too_slow health check, which only measures generation
+# speed; the number of examples and every assertion stay as they are.
+@settings(suppress_health_check=[HealthCheck.too_slow])
 @given(registrations())
 def test_content_hash_ignores_key_order(registration: RegistrationInput) -> None:
     data = json.loads(canonical_json(registration))
