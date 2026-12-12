@@ -40,6 +40,8 @@ from systokardia.data.bars import (
     parse_bar_config,
 )
 from systokardia.data.binance_vision import BinanceVisionProvider
+from systokardia.data.ecb import PROVIDER_NAME as ECB_PROVIDER
+from systokardia.data.ecb import EcbProvider, parse_series_key, write_fixture
 from systokardia.data.fetch import PoliteFetcher
 from systokardia.data.manifest import (
     load_manifest,
@@ -47,7 +49,13 @@ from systokardia.data.manifest import (
     verify_manifest,
     write_manifest,
 )
-from systokardia.data.provider import Fetcher, MarketDataProvider, store_provider_dataset
+from systokardia.data.provider import (
+    Fetcher,
+    MarketDataProvider,
+    TableDataset,
+    store_provider_dataset,
+    store_table_dataset,
+)
 from systokardia.ledger import (
     DatasetRecord,
     Ledger,
@@ -584,6 +592,7 @@ def _dataset_parts(dataset: str) -> tuple[str, str, str]:
 #: Providers the CLI can fetch from. Each builds its provider from a data home and a fetcher.
 PROVIDERS: dict[str, Callable[[DataHome, Fetcher], MarketDataProvider]] = {
     "binance-vision": BinanceVisionProvider,
+    ECB_PROVIDER: EcbProvider,
 }
 
 
@@ -605,24 +614,36 @@ def _latest_record(ledger: Path, key: tuple[str, str, str, str]) -> DatasetRecor
 @data_app.command("fetch")
 @handle_errors
 def data_fetch(
-    provider: Annotated[str, typer.Option("--provider", help="Provider, e.g. binance-vision.")],
-    symbol: Annotated[str, typer.Option("--symbol", help="Symbol, e.g. BTCUSDT.")],
+    provider: Annotated[str, typer.Option("--provider", help="Provider: binance-vision or ecb.")],
     month: Annotated[str, typer.Option("--month", help="Month to fetch, yyyy-mm.")],
+    symbol: Annotated[
+        str | None, typer.Option("--symbol", help="Symbol, e.g. BTCUSDT (binance-vision).")
+    ] = None,
+    series: Annotated[
+        str | None, typer.Option("--series", help="Series key, e.g. EXR.D.USD.EUR.SP00.A (ecb).")
+    ] = None,
     home: HomePath = None,
     ledger: LedgerPath = None,
     as_json: AsJson = False,
 ) -> None:
-    """Download one month, verify its checksum, normalize it, cache it and record it.
+    """Download one month, verify it, normalize it, cache it and record it.
 
     Files are fetched once: a month already in the Parquet cache is not fetched again, and a
     verified download in the raw cache is reused.
     """
     if provider not in PROVIDERS:
         raise DataError(f"unknown provider {provider!r}; use one of {', '.join(PROVIDERS)}")
+    if provider == ECB_PROVIDER:
+        if series is None or symbol is not None:
+            raise DataError("ecb takes --series (e.g. EXR.D.USD.EUR.SP00.A) and no --symbol")
+        symbol = parse_series_key(series).symbol
+    else:
+        if symbol is None or series is not None:
+            raise DataError(f"{provider} takes --symbol (e.g. BTCUSDT) and no --series")
+        symbol = symbol.upper()
     ledger = _ledger_path(ledger, home)
     data_home = DataHome.resolve(home)
     source = PROVIDERS[provider](data_home, _fetcher())
-    symbol = symbol.upper()
     key = (provider, symbol, source.dataset, month)
     if data_home.parquet_path(*key).exists():
         record = _latest_record(ledger, key)
@@ -642,7 +663,10 @@ def data_fetch(
     data_home.ensure()
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with Ledger(ledger) as handle:
-        record = store_provider_dataset(data_home, handle, dataset)
+        if isinstance(dataset, TableDataset):
+            record = store_table_dataset(data_home, handle, dataset)
+        else:
+            record = store_provider_dataset(data_home, handle, dataset)
     if as_json:
         typer.echo(
             json.dumps({"status": "fetched", "record": record.model_dump(mode="json")}, indent=2)
@@ -655,10 +679,18 @@ def data_fetch(
         "record": record.dataset_id,
         "rows": f"{record.row_count:,}",
         "content": short_hash(record.content_hash),
-        "time unit": f"{meta.details['time_unit']} (detected from the file)",
-        "header row": "yes" if meta.details["header"] else "no",
-        "terms": f"{terms.title} {terms.version} ({terms.date}), {terms.license}",
     }
+    details = meta.details
+    if "series_key" in details:
+        facts["series"] = details["series_key"]
+        facts["not numbers"] = f"{details['values_not_numbers']} (kept as delivered)"
+        facts["reuse check"] = details["reuse_check"]["outcome"]
+        facts["attribution"] = details["attribution"]
+    else:
+        facts["time unit"] = f"{details['time_unit']} (detected from the file)"
+        facts["header row"] = "yes" if details["header"] else "no"
+    dated = f" ({terms.date})" if terms.date else ""
+    facts["terms"] = f"{terms.title} {terms.version}{dated}, {terms.license}"
     for source_file in meta.sources:
         facts["source"] = f"{source_file.name} {short_hash(source_file.sha256)}"
     width = max(len(name) for name in facts)
@@ -666,6 +698,26 @@ def data_fetch(
         typer.echo(f"{name.ljust(width)}  {value}")
     for warning in NormalizationReport.model_validate(record.report).warnings():
         typer.echo(f"warning: {warning}")
+
+
+@data_app.command("fixture")
+@handle_errors
+def data_fixture(
+    series: Annotated[str, typer.Option("--series", help="ECB series, e.g. EXR.D.USD.EUR.SP00.A.")],
+    month: Annotated[str, typer.Option("--month", help="Fetched month, yyyy-mm.")],
+    out: Annotated[
+        Path, typer.Option("--out", file_okay=False, help="Folder, e.g. tests/fixtures/ecb.")
+    ],
+    home: HomePath = None,
+) -> None:
+    """Copy one fetched ECB month verbatim as a test fixture, with checksum and attribution.
+
+    Only ECB series can be written as fixtures; Binance data is never committed.
+    """
+    written = write_fixture(DataHome.resolve(home), series, month, out)
+    typer.echo(f"Wrote a verbatim slice with its checksum and notice to {out}:")
+    for path in written:
+        typer.echo(f"  {path.name}")
 
 
 BAR_KINDS = ("time", "volume", "dollar", "tick-imbalance")
