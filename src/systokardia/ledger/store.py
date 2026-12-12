@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -332,6 +333,20 @@ SELECT f.family_id, f.created_at, COUNT(r.seq) AS registrations,
 FROM families f LEFT JOIN registrations r ON r.family = f.family_id
 GROUP BY f.seq ORDER BY f.seq
 """
+
+
+@dataclass(frozen=True)
+class ChainEntry:
+    """One record of the hash chain with exactly the fields its ``record_hash`` covers.
+
+    ``canonical_json(body)`` is the text that was hashed, so its SHA-256 is ``record_hash``.
+    """
+
+    pos: int
+    record_type: str
+    record_id: str
+    record_hash: str
+    body: dict[str, Any]
 
 
 def _record_body(row: dict[str, Any]) -> dict[str, Any]:
@@ -880,6 +895,39 @@ class Ledger:
                 status="unreported",
             )
             for row in self._conn.execute(_SQL_FAMILY_SUMMARY).fetchall()
+        ]
+
+    def chain_entries(self) -> list[ChainEntry]:
+        """Return every chained record in chain order, with the body its hash covers.
+
+        Raises:
+            LedgerError: if the chain is broken (see ``verify_chain``).
+        """
+        problems = self.verify_chain()
+        if problems:
+            raise LedgerError(f"the hash chain is broken: {problems[0]}")
+        queries = {
+            "run": (_SQL_VERIFY, "run_id"),
+            "family": (_SQL_FAMILY_LIST, "family_id"),
+            "registration": (_SQL_REG_LIST, "registration_id"),
+            "dataset": (_SQL_DATASET_LIST, "dataset_id"),
+        }
+        rows = {
+            kind: {r[key]: dict(r) for r in self._conn.execute(sql)}
+            for kind, (sql, key) in queries.items()
+        }
+        entries = self._conn.execute(
+            "SELECT pos, record_type, record_id, record_hash FROM chain ORDER BY pos"
+        ).fetchall()
+        return [
+            ChainEntry(
+                pos=pos,
+                record_type=record_type,
+                record_id=record_id,
+                record_hash=record_hash,
+                body=_BODIES[record_type](rows[record_type][record_id]),
+            )
+            for pos, record_type, record_id, record_hash in entries
         ]
 
     def verify_chain(self) -> list[str]:
