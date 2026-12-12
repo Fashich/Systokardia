@@ -413,7 +413,7 @@ def test_real_records_keep_their_bytes(ledger: Ledger) -> None:
 
 
 def test_export_static_refuses_synthetic_datasets(ledger: Ledger) -> None:
-    real = ledger.record_dataset(dataset_input(), now=NOW)
+    real = ledger.record_dataset(dataset_input(provider="binance-vision"), now=NOW)
     fake = ledger.record_dataset(
         dataset_input(provider="synthetic", dataset="synthetic-x", synthetic=True), now=NOW
     )
