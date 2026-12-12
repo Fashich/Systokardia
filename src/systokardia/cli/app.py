@@ -67,6 +67,7 @@ from systokardia.ledger import (
     copy_ledger,
     load_registration,
 )
+from systokardia.publish import LocalIdentity, export_static
 from systokardia.runs import verify_run
 
 #: Where the CLI kept the ledger before it moved into the data home (ADR 0007).
@@ -1042,6 +1043,43 @@ def data_query(
     )
     if result.height > shown.height:
         typer.echo(f"showing {shown.height} of {result.height} rows")
+
+
+@app.command("export-static")
+@handle_errors
+def export_static_command(
+    out: Annotated[
+        Path, typer.Option("--out", file_okay=False, help="Empty or new directory for the bundle.")
+    ],
+    home: HomePath = None,
+    ledger: LedgerPath = None,
+    as_json: AsJson = False,
+) -> None:
+    """Write the deterministic public bundle: ledger records, dataset provenance, manifest.
+
+    Only provenance and aggregates leave the machine; never raw files, Parquet or series. The
+    export refuses synthetic datasets, known-answer runs and records holding local paths or
+    names, because the hash chain cannot be published with records left out.
+    """
+    path = _ledger_path(ledger, home)
+    identity = LocalIdentity.current(DataHome.resolve(home).root, path)
+    with _open_existing(path) as handle:
+        result = export_static(handle, out, identity)
+    if as_json:
+        payload = {
+            "out": str(result.out),
+            "bundle_hash": result.bundle_hash,
+            "ledger_tip": result.ledger_tip,
+            "records": result.records,
+            "datasets": result.datasets,
+            "files": [{"path": f.path, "sha256": f.sha256, "bytes": f.size} for f in result.files],
+        }
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    typer.echo(f"wrote {len(result.files)} files to {result.out}")
+    typer.echo(f"records {result.records}  datasets {result.datasets}")
+    typer.echo(f"ledger tip  {short_hash(result.ledger_tip)}")
+    typer.echo(f"bundle      {short_hash(result.bundle_hash)}")
 
 
 @app.command("selftest")
