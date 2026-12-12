@@ -6,10 +6,11 @@ should be trusted. The expected values below were produced once and are pinned o
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from systokardia.core.errors import ConfigError
 from systokardia.core.hashing import canonical_json, config_hash, sha256_hex
 from systokardia.core.rng import RunRng
 
@@ -69,10 +70,24 @@ CHECKS: tuple[tuple[str, Callable[[], tuple[bool, str]]], ...] = (
 )
 
 
-def run_selftest() -> list[CheckResult]:
-    """Run every check. A check that raises is reported as failed, never propagated."""
+def run_selftest(names: Sequence[str] | None = None) -> list[CheckResult]:
+    """Run every check, or the checks named, in the order given.
+
+    A check that raises is reported as failed, never propagated.
+
+    Raises:
+        ConfigError: if a name is not a known check.
+    """
+    known = dict(CHECKS)
+    if names is None:
+        selected = list(CHECKS)
+    else:
+        unknown = [name for name in names if name not in known]
+        if unknown:
+            raise ConfigError(f"unknown selftest check {', '.join(unknown)}")
+        selected = [(name, known[name]) for name in names]
     results: list[CheckResult] = []
-    for name, check in CHECKS:
+    for name, check in selected:
         try:
             passed, detail = check()
         except Exception as exc:  # any failure must surface as a failed check

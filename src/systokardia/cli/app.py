@@ -65,6 +65,7 @@ from systokardia.ledger import (
     copy_ledger,
     load_registration,
 )
+from systokardia.runs import verify_run
 
 #: Where the CLI kept the ledger before it moved into the data home (ADR 0007).
 LEGACY_LEDGER = Path(".systokardia") / "ledger.sqlite3"
@@ -333,6 +334,55 @@ def ledger_check(ledger: LedgerPath = None, home: HomePath = None) -> None:
         f"Ledger intact: {runs} runs, {families} families, {registrations} registrations, "
         "hash chain verified."
     )
+
+
+@ledger_app.command("verify")
+@handle_errors
+def ledger_verify(
+    run_id: Annotated[str, typer.Argument(help="Run id, for example r-20261207-0001.")],
+    ledger: LedgerPath = None,
+    home: HomePath = None,
+    as_json: AsJson = False,
+) -> None:
+    """Verify the hash chain, then re-execute one run and compare it with its record.
+
+    Exit code 0 when the run reproduces, 1 when it does not or the chain is broken, and 2 when
+    its kind cannot be re-executed yet. A completed re-execution is recorded as a verify run.
+    """
+    ledger = _ledger_path(ledger, home)
+    with _open_existing(ledger) as handle:
+        report = verify_run(handle, run_id, home=DataHome.resolve(home))
+        records = handle.record_count()
+    code = {"pass": 0, "fail": 1, "chain_broken": 1, "not_re_executable": 2}[report.outcome]
+    if as_json:
+        typer.echo(json.dumps(report.to_dict(), indent=2))
+        raise typer.Exit(code=code)
+    if report.outcome == "chain_broken":
+        for problem in report.chain_problems:
+            typer.echo(problem)
+        typer.echo(f"hash chain broken; run {run_id} was not re-executed.")
+        raise typer.Exit(code=code)
+    typer.echo(f"hash chain verified ({records} records).")
+    if report.outcome == "not_re_executable":
+        typer.echo(
+            f"run {run_id} (kind {report.kind}): not re-executable yet; no runner is "
+            "registered for this kind."
+        )
+        raise typer.Exit(code=code)
+    for warning in report.warnings:
+        typer.echo(f"warning: {warning}")
+    recomputed = short_hash(report.recomputed_result_hash or "")
+    if report.outcome == "pass":
+        typer.echo(f"run {run_id} (kind {report.kind}): pass, result hash {recomputed} matches.")
+    else:
+        typer.echo(f"run {run_id} (kind {report.kind}): FAIL, {len(report.differences)} differ:")
+        for diff in report.differences:
+            typer.echo(
+                f"  {diff.field}: recorded {diff.recorded!r}, recomputed {diff.recomputed!r}"
+            )
+    if report.verify_run_id:
+        typer.echo(f"recorded as {report.verify_run_id}")
+    raise typer.Exit(code=code)
 
 
 @ledger_app.command("copy")
