@@ -37,6 +37,7 @@ Systokardia is a local-first research platform. One Python core holds all logic.
 | `validation` | Walk-forward, purged and combinatorial cross-validation, Deflated Sharpe Ratio, PBO, bootstrap intervals, multiple-testing correction, validation reports |
 | `risk` | VaR and Expected Shortfall, backtests, Extreme Value Theory, copulas, stress scenarios |
 | `ledger` | Append-only record of every run, trial counting, verification by re-execution |
+| `publish` | The static public bundle (`export-static`) and the shared canonical-JSON test vectors |
 | `pack.market` | Market case studies built from the modules above |
 | `pack.cardio` | Survival analysis, calibration, decision curves, claims simulation, fairness audit, model cards |
 | `cli`, `tui`, `api` | Front ends over the core |
@@ -57,6 +58,10 @@ Systokardia is a local-first research platform. One Python core holds all logic.
 ## Synthetic data
 
 `data.synthetic` generates test data with known truth from named seeded streams: fractional Gaussian noise with a given Hurst exponent (exact, by circulant embedding), ACD(1,1) trade durations, normal series with mean and sd breaks at planted indices, and zero-edge strategy returns. Durations (or a fixed spacing) and log price increments combine into the trade table of the provider interface, so the bar builders accept it. `data synthetic --config <file>` stores such a dataset per UTC month under provider `synthetic`, with a name starting `synthetic-`, `synthetic = true` in the ledger record, and the config, its hash, the seed and the truth in the provenance. The ledger refuses a record whose flag, provider and name disagree. Bars built from synthetic trades are synthetic too. `data.publication.check_exportable` refuses every synthetic dataset, and the static export uses it (ADR 0009 decision 6). The zero-edge known-answer run (`synthetic-zero-edge`, family `ka-zero-edge`) has a registered runner, so `ledger verify` can re-execute it.
+
+## Public bundle
+
+`systokardia export-static --out <dir>` writes the deterministic bundle the public site serves (ADR 0009 decision 4). It holds the hash-chained ledger records exactly as hashed, the provenance of each dataset, `manifest.json` with every file's SHA-256 and a bundle hash, and `ATTRIBUTION.md` and `NOTICE.md` built from the publication registry in `data.publication`. It is an allowlist: no Parquet, raw files or series. Because the chain cannot be published with records left out, the export refuses the whole ledger if any record is synthetic, is a known-answer run, comes from a provider without a publication policy, or holds a local path or name. `scripts/make_canonical_vectors.py` writes `tests/vectors/canonical_json.json`, which the browser verifier must also pass. Layout and rules: `docs/PUBLIC_BUNDLE.md`.
 
 ## Anatomy of a run
 
@@ -96,6 +101,7 @@ systokardia validate cpcv <run>
 systokardia risk var <dataset> --method --level
 systokardia ledger ls [--families] | show <run> | check | copy | verify <run>
 systokardia hypothesis register <file> | ls | show <id>
+systokardia export-static --out <dir>
 systokardia case run <name>
 systokardia tui
 systokardia serve
@@ -130,11 +136,12 @@ Systokardia/
   LICENSE
   docs/            architecture, methodology, data sources, adr/
   src/systokardia/
-    core/  data/  ecg/  ectopic/  validation/  risk/  ledger/  runs/
+    core/  data/  ecg/  ectopic/  validation/  risk/  ledger/  runs/  publish/
     pack/market/  pack/cardio/
     cli/  tui/  api/
   web/
-  tests/
+  tests/           tests/vectors/ holds the shared canonical-JSON vectors
+  scripts/
   examples/
   data/            gitignored
 ```
