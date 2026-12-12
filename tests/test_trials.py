@@ -102,6 +102,10 @@ def test_known_answer_runs_use_ka_families() -> None:
     assert run(run_kind="known_answer", family="ka-hashing").family == "ka-hashing"
 
 
+def test_verify_runs_may_use_ka_families() -> None:
+    assert run(run_kind="verify", family="ka-hashing").family == "ka-hashing"
+
+
 # Counting -------------------------------------------------------------------------------------
 
 
