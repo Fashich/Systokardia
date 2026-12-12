@@ -54,6 +54,10 @@ Systokardia is a local-first research platform. One Python core holds all logic.
 
 `data bars` reads a range of cached months as one stream, so state carries across month boundaries and a bar spanning two months stays whole. The bar dataset is named `bars-<kind>-<8 hex>` after its identity, the SHA-256 of the bar config, the ordered source months with their content hashes, and the range. It is stored one file per UTC month of the close time, each with a dataset record that carries the identity, config, sources and report.
 
+## Synthetic data
+
+`data.synthetic` generates test data with known truth from named seeded streams: fractional Gaussian noise with a given Hurst exponent (exact, by circulant embedding), ACD(1,1) trade durations, normal series with mean and sd breaks at planted indices, and zero-edge strategy returns. Durations (or a fixed spacing) and log price increments combine into the trade table of the provider interface, so the bar builders accept it. `data synthetic --config <file>` stores such a dataset per UTC month under provider `synthetic`, with a name starting `synthetic-`, `synthetic = true` in the ledger record, and the config, its hash, the seed and the truth in the provenance. The ledger refuses a record whose flag, provider and name disagree. Bars built from synthetic trades are synthetic too. `data.publication.check_exportable` refuses every synthetic dataset, and the static export uses it (ADR 0009 decision 6). The zero-edge known-answer run (`synthetic-zero-edge`, family `ka-zero-edge`) has a registered runner, so `ledger verify` can re-execute it.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
@@ -86,6 +90,7 @@ systokardia data ls | query <sql> --dataset <p/s/d> | inspect <csv>
 systokardia data manifest --dataset <p/s/d> --month <m>... --title <t> --out <file>
 systokardia data verify-manifest <file> [--dir <downloads>]
 systokardia data bars --dataset <p/s/d> --from <m> --to <m> (--kind <k> --threshold <x> | --seconds <s> | --config <file>)
+systokardia data synthetic --config <file>
 systokardia ecg run <dataset> --window --step
 systokardia validate cpcv <run>
 systokardia risk var <dataset> --method --level
