@@ -37,6 +37,7 @@ TEST_TERMS = ProviderTerms(
     date_read="2026-12-08",
     license="test-only",
     redistribution="never",
+    publishable="none",
 )
 
 

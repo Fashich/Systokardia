@@ -59,6 +59,7 @@ TERMS = ProviderTerms(
     date_read="2026-12-07",
     license="CC BY-NC-SA 4.0",
     redistribution="never",
+    publishable="aggregates",
 )
 
 TimeUnit = Literal["ms", "us"]

@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol, runtime_checkable
+from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
@@ -61,18 +61,29 @@ class Trade(NamedTuple):
     is_best_match: bool | None
 
 
+#: What the public static export may show from a provider's data (ADR 0009 decision 5).
+#: ``none``: nothing. ``aggregates``: figures and aggregate tables only, never series.
+#: ``series_with_attribution``: unmodified series too, with the provider's attribution.
+Publishable = Literal["none", "aggregates", "series_with_attribution"]
+
+
 class ProviderTerms(BaseModel):
-    """The terms of use a provider's data was taken under, as recorded in DATA_SOURCES.md."""
+    """The terms of use a provider's data was taken under, as recorded in DATA_SOURCES.md.
+
+    ``date`` and ``document_sha256`` are None when the terms page shows no date or no copy
+    of it was hashed; they are never filled in by guess.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str = Field(min_length=1)
     version: str = Field(min_length=1)
-    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
-    document_sha256: str = Field(pattern=_SHA256)
+    date: str | None = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    document_sha256: str | None = Field(pattern=_SHA256)
     date_read: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     license: str = Field(min_length=1)
     redistribution: str = Field(min_length=1)
+    publishable: Publishable
 
 
 class SourceFile(BaseModel):
@@ -152,6 +163,25 @@ class ProviderDataset(Protocol):
 
 
 @runtime_checkable
+class TableDataset(Protocol):
+    """One opened dataset that is a small table in its own schema, such as a daily series."""
+
+    @property
+    def meta(self) -> DatasetMeta:
+        """Metadata of the dataset."""
+        ...
+
+    @property
+    def schema(self) -> TableSchema:
+        """Schema of :meth:`table`."""
+        ...
+
+    def table(self) -> pl.DataFrame:
+        """The whole table, in source order."""
+        ...
+
+
+@runtime_checkable
 class MarketDataProvider(Protocol):
     """A source of market data that can be swapped without touching the core."""
 
@@ -170,7 +200,7 @@ class MarketDataProvider(Protocol):
         """The terms of use the data is taken under."""
         ...
 
-    def open(self, symbol: str, period: str) -> ProviderDataset:
+    def open(self, symbol: str, period: str) -> ProviderDataset | TableDataset:
         """Make one month of one symbol available, fetching it if needed."""
         ...
 
@@ -219,6 +249,39 @@ def store_provider_dataset(
         # Keep the batches as chunks instead of copying them into one block.
         pl.concat(batches, rechunk=False),
         schema=TRADE_SCHEMA,
+        provider=meta.provider,
+        symbol=meta.symbol,
+        dataset=meta.dataset,
+        period=meta.period,
+        source_hashes=meta.source_hashes(),
+        provenance=meta.provenance(),
+        compression=compression,
+        now=now,
+    )
+
+
+def store_table_dataset(
+    home: DataHome,
+    ledger: Ledger,
+    dataset: TableDataset,
+    *,
+    compression: str = "zstd",
+    now: datetime | None = None,
+) -> DatasetRecord:
+    """Normalize a table dataset, write it to the Parquet cache and record it.
+
+    Raises:
+        DataError: if the table is empty, or a name, the table or the write is refused.
+    """
+    meta = dataset.meta
+    frame = dataset.table()
+    if frame.height == 0:
+        raise DataError(f"{meta.symbol} {meta.period} contains no rows")
+    return store_dataset(
+        home,
+        ledger,
+        frame,
+        schema=dataset.schema,
         provider=meta.provider,
         symbol=meta.symbol,
         dataset=meta.dataset,
