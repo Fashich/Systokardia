@@ -144,6 +144,7 @@ def store_dataset(
     provenance: Mapping[str, Any] | None = None,
     compression: str = "zstd",
     now: datetime | None = None,
+    synthetic: bool = False,
 ) -> DatasetRecord:
     """Normalize ``frame``, write it to the cache and record it in the ledger.
 
@@ -171,6 +172,7 @@ def store_dataset(
             normalization_version=NORMALIZATION_VERSION,
             report=report.model_dump(mode="json"),
             provenance=dict(provenance or {}),
+            synthetic=synthetic,
         ),
         now=now,
     )

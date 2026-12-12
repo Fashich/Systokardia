@@ -7,9 +7,11 @@ that spans two months stays whole.
 The identity of a bar dataset is the SHA-256 of the canonical JSON of the bar config, the
 ordered list of source months with their content hashes, and the range. Its name is
 ``bars-<kind>-<first 8 hex of the identity>``, under the provider and symbol of the source.
-The bars are stored one Parquet file per month, by the UTC month of their close time, each
-with a dataset record whose provenance carries the identity, config, sources and report. A
-month of the range in which no bar closed gets an empty table, so every month has a record.
+Bars of synthetic trades are synthetic too: the name gets the ``synthetic-`` prefix and the
+records are marked. The bars are stored one Parquet file per month, by the UTC month of their
+close time, each with a dataset record whose provenance carries the identity, config, sources
+and report. A month of the range in which no bar closed gets an empty table, so every month has
+a record.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from systokardia.data.bars import (
 from systokardia.data.home import DataHome
 from systokardia.data.store import store_dataset
 from systokardia.ledger import DatasetRecord, Ledger
+from systokardia.ledger.datasets import SYNTHETIC_PREFIX
 
 #: Trade columns the builders read.
 TRADE_COLUMNS = ("agg_id", "price", "qty", "time_us", "is_buyer_maker")
@@ -158,9 +161,10 @@ def bars_identity(config: BarConfig, sources: Sequence[SourceMonth], start: str,
     )
 
 
-def bars_dataset_name(config: BarConfig, identity: str) -> str:
-    """``bars-<kind>-<first 8 hex of the identity>``."""
-    return f"bars-{config.kind.replace('_', '-')}-{identity[:8]}"
+def bars_dataset_name(config: BarConfig, identity: str, *, synthetic: bool = False) -> str:
+    """``bars-<kind>-<first 8 hex of the identity>``, prefixed ``synthetic-`` for synthetic data."""
+    name = f"bars-{config.kind.replace('_', '-')}-{identity[:8]}"
+    return f"{SYNTHETIC_PREFIX}{name}" if synthetic else name
 
 
 def _close_months(bars: pl.DataFrame) -> pl.Series:
@@ -194,7 +198,8 @@ def build_bar_dataset(
     sources = source_months(home, ledger, provider, symbol, dataset, months)
     config = resolve_sign_rule(config, buyer_maker_has_nulls=buyer_maker_has_nulls(sources))
     identity = bars_identity(config, sources, start, end)
-    name = bars_dataset_name(config, identity)
+    synthetic = any(s.record.synthetic for s in sources)
+    name = bars_dataset_name(config, identity, synthetic=synthetic)
     existing = [home.parquet_path(provider, symbol, name, m).exists() for m in months]
     if all(existing):
         records = ledger.list_datasets()
@@ -251,6 +256,7 @@ def build_bar_dataset(
             provenance=provenance,
             compression=compression,
             now=now,
+            synthetic=synthetic,
         )
         for period in months
     ]

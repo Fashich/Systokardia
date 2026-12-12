@@ -794,6 +794,9 @@ class Ledger:
         if values["provenance"]:
             # Only when present, so records without provenance keep their earlier bytes.
             manifest["provenance"] = values["provenance"]
+        if values["synthetic"]:
+            # Only when true, so records of real data keep their earlier bytes.
+            manifest["synthetic"] = True
         fields["manifest_json"] = canonical_json(manifest)
         self._conn.execute("BEGIN IMMEDIATE")
         try:
