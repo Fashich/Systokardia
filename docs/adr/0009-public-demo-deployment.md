@@ -81,3 +81,10 @@ First public release is v0.1 with P1-38 to P1-40 and P1-42: a landing page that 
 1. Simulation summaries from the known-answer suite on the public site: allowed as labeled validation evidence, or never. Default: never.
 2. Provenance of the 619-bar sample in the design handoff: if it is not a real series, it stays a design placeholder and is never shipped.
 3. Tier C go or no-go after the spike.
+
+## Clarifications from implementation
+
+- **ECB API (P1-42).** Verified in the ECB Data Portal API documentation on 2026-12-09: entry point `https://data-api.ecb.europa.eu/service/`, query `data/EXR/D.USD.EUR.SP00.A`, so the key shape `EXR.D.<CCY>.EUR.SP00.A` holds with `EXR` as the flow. The loader requests one month at a time as SDMX-ML 2.1 structure specific data with attributes.
+- **Dates (P1-42).** Daily reference rates are stored with their date as delivered (`time_period`, `yyyy-mm-dd`) and no timestamp, because the ECB publishes no time of day for them.
+- **Publication policy (P1-42).** Provider terms carry `publishable`: `aggregates` for Binance Vision, `series_with_attribution` for the ECB, `none` otherwise. The static export (P1-38) enforces it.
+- **Per-series check (P1-42).** The check is fail-closed: a series is cached only if its `SOURCE_AGENCY` is `4F0`, which the ECB Data Portal shows as "ECB" for `EXR.D.USD.EUR.SP00.A` (checked 2026-12-12, see `docs/DATA_SOURCES.md`). Any other source agency is refused as possible third-party data.
