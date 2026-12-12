@@ -80,7 +80,8 @@ CLI commands (planned):
 
 ```
 systokardia init
-systokardia data fetch --provider <name> --symbol <S> --month <yyyy-mm>
+systokardia data fetch --provider <name> (--symbol <S> | --series <ecb key>) --month <yyyy-mm>
+systokardia data fixture --series <ecb key> --month <m> --out <folder>
 systokardia data ls | query <sql> --dataset <p/s/d> | inspect <csv>
 systokardia data manifest --dataset <p/s/d> --month <m>... --title <t> --out <file>
 systokardia data verify-manifest <file> [--dir <downloads>]
