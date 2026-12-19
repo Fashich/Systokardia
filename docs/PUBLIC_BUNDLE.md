@@ -17,6 +17,8 @@
 
 ## Verifying
 
+`systokardia verify-static <dir>` runs these checks on a bundle directory, and also refuses any file outside the layout above.
+
 For each record in `ledger/chain.json`, in order: the SHA-256 of the record file equals `record_hash`, and the record's `prev_hash` equals the previous record's hash (the first equals `genesis_hash`). The last hash equals `tip_hash` and `manifest.json`'s `ledger_tip`. Every file listed in the manifest has the listed SHA-256.
 
 A verifier that rebuilds the canonical text from the parsed record must follow the rules in ADR 0002 and pass `tests/vectors/canonical_json.json`. Numbers are already written the way Python writes them; keep each number's text unchanged. Keys sort by Unicode code point.

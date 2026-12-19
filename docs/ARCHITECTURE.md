@@ -63,6 +63,8 @@ Systokardia is a local-first research platform. One Python core holds all logic.
 
 `systokardia export-static --out <dir>` writes the deterministic bundle the public site serves (ADR 0009 decision 4). It holds the hash-chained ledger records exactly as hashed, the provenance of each dataset, `manifest.json` with every file's SHA-256 and a bundle hash, and `ATTRIBUTION.md` and `NOTICE.md` built from the publication registry in `data.publication`. It is an allowlist: no Parquet, raw files or series. Because the chain cannot be published with records left out, the export refuses the whole ledger if any record is synthetic, is a known-answer run, comes from a provider without a publication policy, or holds a local path or name. `scripts/make_canonical_vectors.py` writes `tests/vectors/canonical_json.json`, which the browser verifier must also pass. Layout and rules: `docs/PUBLIC_BUNDLE.md`.
 
+The bundle is exported locally and committed in `site/bundle/`, because CI has no ledger. `systokardia verify-static <dir>` checks a bundle without a ledger: only allowed files, every manifest hash, the bundle hash and the hash chain. The `pages-deploy` workflow verifies the committed bundle, assembles it with `site/static/` into one directory (`scripts/build_site.py`) and deploys it to Cloudflare Pages (`docs/DEPLOY.md`).
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
@@ -102,6 +104,7 @@ systokardia risk var <dataset> --method --level
 systokardia ledger ls [--families] | show <run> | check | copy | verify <run>
 systokardia hypothesis register <file> | ls | show <id>
 systokardia export-static --out <dir>
+systokardia verify-static <dir>
 systokardia case run <name>
 systokardia tui
 systokardia serve
@@ -139,6 +142,7 @@ Systokardia/
     core/  data/  ecg/  ectopic/  validation/  risk/  ledger/  runs/  publish/
     pack/market/  pack/cardio/
     cli/  tui/  api/
+  site/            static/ pages and headers, bundle/ the committed public bundle
   web/
   tests/           tests/vectors/ holds the shared canonical-JSON vectors
   scripts/
