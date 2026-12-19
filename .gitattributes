@@ -7,3 +7,6 @@
 *.png binary
 *.jpg binary
 *.zip binary
+
+# The public bundle is hashed byte for byte; never convert it
+site/bundle/** -text
