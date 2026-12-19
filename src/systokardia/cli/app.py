@@ -67,7 +67,7 @@ from systokardia.ledger import (
     copy_ledger,
     load_registration,
 )
-from systokardia.publish import LocalIdentity, export_static
+from systokardia.publish import LocalIdentity, export_static, verify_bundle
 from systokardia.runs import verify_run
 
 #: Where the CLI kept the ledger before it moved into the data home (ADR 0007).
@@ -1080,6 +1080,18 @@ def export_static_command(
     typer.echo(f"records {result.records}  datasets {result.datasets}")
     typer.echo(f"ledger tip  {short_hash(result.ledger_tip)}")
     typer.echo(f"bundle      {short_hash(result.bundle_hash)}")
+
+
+@app.command("verify-static")
+@handle_errors
+def verify_static_command(
+    bundle: Annotated[Path, typer.Argument(file_okay=False, help="Bundle directory to check.")],
+) -> None:
+    """Check a public bundle: allowed files only, manifest hashes and the ledger hash chain."""
+    check = verify_bundle(bundle)
+    typer.echo(f"bundle ok: {check.files} files, {check.records} records")
+    typer.echo(f"ledger tip  {short_hash(check.ledger_tip)}")
+    typer.echo(f"bundle      {short_hash(check.bundle_hash)}")
 
 
 @app.command("selftest")
