@@ -75,6 +75,17 @@ Politis and Romano (1994).
 - **Not computable.** Fewer than `min_observations` (default 20) observations, a constant series, or any resample on which the statistic has no value.
 - **Known limits.** Block bootstraps understate the variance of the mean in finite samples. For iid data the understatement is about `2L / n`, from centring at the sample mean. At `n = 200` the 95% interval for the mean covered the true value about 94% of the time on iid normal data and about 88 to 90% on an AR(1) series with coefficient 0.5, where the bootstrap variance was about 0.73 of the true variance. Ignoring the dependence (`L = 1`) gave about 70% on the same AR(1) data. Intervals on short, dependent series should be read as somewhat too narrow.
 
+### Deflated Sharpe ratio (FR-V3)
+
+Bailey and Lopez de Prado (2014).
+
+- **Units.** Every Sharpe ratio is per observation (mean over sample standard deviation, `ddof = 1`) at the frequency of the returns. Trial statistics stored in the ledger must be the same quantity at the same frequency. When the evaluated run stored a statistic, it is checked against its returns, which catches an annualized value stored by mistake. Annualized copies (times the square root of the periods per year) are added to the result for reading only.
+- **Definition.** The probabilistic Sharpe ratio against a benchmark `SR*` is `Phi((SR - SR*) * sqrt(T - 1) / sqrt(1 - g3 * SR + (g4 - 1) / 4 * SR^2))`, with skewness `g3` and raw kurtosis `g4` (3 for normal returns). The benchmark is the expected maximum Sharpe ratio of `N` trials of no skill, `sqrt(V) * ((1 - gamma) * Phi^-1(1 - 1/N) + gamma * Phi^-1(1 - 1/(N e)))`, with the Euler-Mascheroni constant `gamma`; it is zero for one trial. The deflated Sharpe ratio is the probabilistic Sharpe ratio at that benchmark.
+- **Trial count.** `N` is every counted trial of the family when the evaluated run was recorded (ADR 0006 section 5), including abandoned runs; the confirmatory count is reported next to it. `V` is the sample variance of the stored trial statistics. The paper's `N` is the number of independent trials; counting correlated trials as independent raises the benchmark, so the result errs on the strict side. An estimate of the effective number of trials is not implemented.
+- **Not computable.** Fewer than `min_observations` returns (default 20, a convention), a constant series, or more than one trial with fewer than two stored statistics.
+- **Checks.** The paper's numerical example is reproduced (0.9004 at `N = 100`, 0.9505 at `N = 46`, and for normal returns the 95% level crossed at `N = 88`). On synthetic zero-edge data the best of 20 trials passed a 0.95 threshold without deflation in 60 to 66% of cases, and with deflation in at most 0.5%. A single zero-edge trial passes at about the nominal 5%.
+- **Known limits.** The expected maximum assumes normally distributed, independent trial Sharpe ratios. Skewness and kurtosis are plain sample moments without small-sample correction, so short or heavy-tailed series give noisy values.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.

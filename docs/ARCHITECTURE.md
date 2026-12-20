@@ -79,6 +79,8 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.bootstrap` (P1-11) gives stationary bootstrap percentile intervals for the mean, standard deviation or Sharpe ratio of a series (`BootstrapConfig`). Draws come from a named stream of the run's `RunRng`, and the result records the seed, stream and block length used, so it is reproducible. When the input cannot support an interval (too few observations, a constant series), the method returns `validation.results.NotComputable` with the reason instead of a number; later validation methods use the same type.
 
+`validation.dsr` (P1-12) computes the deflated Sharpe ratio. `ledger_trials` reads the trial count and the variance of the stored trial statistics for a recorded run from the ledger, as the family stood when the run was recorded; `deflated_sharpe_for_run` combines it with the run's returns. The ledger is only read.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
