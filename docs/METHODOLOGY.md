@@ -65,6 +65,16 @@ Lopez de Prado (2018), chapter 12.
 - **Reduction.** With `k = 1` it is purged k-fold with one path.
 - **Limits.** The paths share training data, so they are not independent; their spread understates the uncertainty of a single strategy's performance. The number of splits grows combinatorially; more than 10,000 splits is refused.
 
+### Stationary bootstrap intervals (FR-V5)
+
+Politis and Romano (1994).
+
+- **Definition.** Each resample is built from blocks whose lengths are geometric with mean `L`. At each step a new block starts with probability `1 / L` (always at the first step) at a uniformly drawn index; otherwise the next index follows the previous one, wrapping from the end of the series to the start. The interval is the percentile interval: the `(1 - c) / 2` and `(1 + c) / 2` quantiles of the statistic over the resamples.
+- **Statistics.** Mean, sample standard deviation (`ddof = 1`) and Sharpe ratio (mean over standard deviation), all per observation and never annualized.
+- **Block length.** Given by the caller, or `n ** (1/3)` by default. The cube root matches the rate of the optimal block length (Politis and White, 2004) but not its data-driven constant; it is a convention and is recorded with each result. The automatic choice of Politis and White, with the correction of Patton, Politis and White (2009), is not implemented yet.
+- **Not computable.** Fewer than `min_observations` (default 20) observations, a constant series, or any resample on which the statistic has no value.
+- **Known limits.** Block bootstraps understate the variance of the mean in finite samples. For iid data the understatement is about `2L / n`, from centring at the sample mean. At `n = 200` the 95% interval for the mean covered the true value about 94% of the time on iid normal data and about 88 to 90% on an AR(1) series with coefficient 0.5, where the bootstrap variance was about 0.73 of the true variance. Ignoring the dependence (`L = 1`) gave about 70% on the same AR(1) data. Intervals on short, dependent series should be read as somewhat too narrow.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
@@ -93,8 +103,10 @@ VaR is backtested with the Kupiec (1995) unconditional coverage test and the Chr
 - Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*, 3(2), 73-84.
 - Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
 - McNeil, A. J., Frey, R., and Embrechts, P. (2015). *Quantitative Risk Management* (rev. ed.). Princeton University Press.
+- Patton, A., Politis, D. N., and White, H. (2009). Correction to "Automatic block-length selection for the dependent bootstrap". *Econometric Reviews*, 28(4), 372-375.
 - Peng, C.-K., et al. (1994). Mosaic organization of DNA nucleotides. *Physical Review E*, 49(2), 1685-1689.
 - Politis, D. N., and Romano, J. P. (1994). The stationary bootstrap. *Journal of the American Statistical Association*, 89(428), 1303-1313.
+- Politis, D. N., and White, H. (2004). Automatic block-length selection for the dependent bootstrap. *Econometric Reviews*, 23(1), 53-70.
 - Richman, J. S., and Moorman, J. R. (2000). Physiological time-series analysis using approximate entropy and sample entropy. *American Journal of Physiology: Heart and Circulatory Physiology*, 278(6), H2039-H2049.
 - Task Force of the European Society of Cardiology and the North American Society of Pacing and Electrophysiology (1996). Heart rate variability: standards of measurement, physiological interpretation, and clinical use. *Circulation*, 93(5), 1043-1065.
 - Vickers, A. J., and Elkin, E. B. (2006). Decision curve analysis. *Medical Decision Making*, 26(6), 565-574.

@@ -77,6 +77,8 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.cpcv` (P1-10) builds combinatorial purged cross-validation from `CpcvConfig` (`N` groups, `k` test groups per split, embargo): `C(N, k)` splits, each purged and embargoed around every run of test observations, and `C(N - 1, k - 1)` backtest paths, where path `p` takes for each group the `p`-th split that tests it. Configurations over `MAX_SPLITS` (10,000) splits are refused. `cpcv_report` gives the group ranges, each split's test groups and role sizes, and the paths.
 
+`validation.bootstrap` (P1-11) gives stationary bootstrap percentile intervals for the mean, standard deviation or Sharpe ratio of a series (`BootstrapConfig`). Draws come from a named stream of the run's `RunRng`, and the result records the seed, stream and block length used, so it is reproducible. When the input cannot support an interval (too few observations, a constant series), the method returns `validation.results.NotComputable` with the reason instead of a number; later validation methods use the same type.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
