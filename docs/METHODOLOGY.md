@@ -47,6 +47,15 @@ Hypotheses are registered in the ledger before testing. A null result is a valid
 - **Assumptions.** Observation times are strictly increasing. The label end is supplied by the caller and is only as correct as that input.
 - **Limits.** Window sizes are counts, not calendar spans, so on irregular data (event bars) folds cover unequal stretches of time. Walk-forward uses each observation for testing at most once and gives one backtest path; purged k-fold and CPCV (Lopez de Prado, 2018, chapters 7 and 12) use the data more fully.
 
+### Purged k-fold with embargo (FR-V2)
+
+Lopez de Prado (2018), chapter 7.
+
+- **Definition.** The observations form `n_splits` contiguous test folds in time order, sizes differing by at most one. For each fold, every other observation is a training candidate. A candidate is purged if its label interval `(obs_time, label_end]` meets the fold's information interval, from the fold's first observation time to its latest label end. After purging, the first `embargo` remaining observations after the fold are embargoed.
+- **Reduction.** With zero label horizon and zero embargo, nothing is purged or embargoed: ordinary contiguous k-fold. Because label intervals are half-open, the same holds for a return series whose labels end at the next observation.
+- **Differences from the book's code.** Purging follows label intervals rather than index positions, so a long label far before a fold is purged too; with labels that end in time order the two agree. The embargo is counted in observations after purging, not as a fraction of the sample. A fold with no training observation left is an error.
+- **Limits.** Training data on both sides of a test fold means later information trains a model tested on earlier data. That is acceptable for estimating out-of-sample error on stationary relations, not for simulating live trading; walk-forward covers that case.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.

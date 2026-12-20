@@ -73,6 +73,8 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.walk_forward` (P1-08) builds rolling or anchored walk-forward folds from `WalkForwardConfig` (train, gap and test sizes and the step, in observations). Every training label must end by the time its test window starts; a gap shorter than the label horizon is refused with the gap that fold needs. `walk_forward_report` gives the fold ranges and how many observations were tested, skipped between test windows, or left after the last one, as versioned canonical JSON.
 
+`validation.purged_kfold` (P1-09) cuts the observations into contiguous test folds and, for each, purges every other observation whose label interval meets the fold's information interval, then embargoes the next observations after the fold (`PurgedKFoldConfig`: number of folds, embargo in observations). `purge_and_embargo` works on any set of contiguous test groups, so CPCV reuses it. `purged_kfold_report` gives each fold's test range and how many observations were trained on, purged and embargoed.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
