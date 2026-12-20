@@ -9,8 +9,9 @@ candidate, and then:
   end (:meth:`LabeledObservations.window`). Purging follows the intervals, not positions, so a
   long label far before the fold is purged too.
 - **Embargo.** After purging, the first ``embargo`` remaining observations after the fold are
-  removed as well. They follow the test data closely in time, and their features can carry
-  information from it (serial correlation), even though their labels do not overlap.
+  removed as well, looking only up to the next test run when several runs are tested at once
+  (CPCV). They follow the test data closely in time, and their features can carry information
+  from it (serial correlation), even though their labels do not overlap.
 
 With zero label horizon and zero embargo nothing is purged or embargoed and the result is
 ordinary contiguous k-fold. Because label intervals are half-open, the same holds for a return
@@ -91,11 +92,12 @@ def contiguous_groups(n: int, n_groups: int) -> list[IntArray]:
     return [g.astype(np.int64) for g in np.array_split(np.arange(n, dtype=np.int64), n_groups)]
 
 
-def purge_and_embargo(obs: LabeledObservations, test: IntArray, embargo: int, fold: int) -> Split:
+def purge_and_embargo(obs: LabeledObservations, test: IntArray, embargo: int, name: str) -> Split:
     """The split that tests ``test`` and trains on every other observation it may use.
 
-    ``test`` may be several contiguous groups (CPCV); each group is purged and embargoed on its
-    own.
+    ``test`` may be several runs of contiguous observations (CPCV); each run is purged on its
+    own, and its embargo looks only up to the start of the next run. ``name`` labels the split
+    in error messages, for example ``"fold 2"``.
 
     Raises:
         ConfigError: if no training observation is left.
@@ -112,13 +114,14 @@ def purge_and_embargo(obs: LabeledObservations, test: IntArray, embargo: int, fo
     for start, stop in zip(starts, stops, strict=True):
         group = np.arange(start, stop, dtype=np.int64)
         purged[obs.overlapping(candidates, *obs.window(group))] = True
-    for stop in stops:
-        after = np.flatnonzero(~in_test[stop:] & ~purged[stop:]) + stop
+    limits = np.append(starts[1:], n)
+    for stop, limit in zip(stops, limits, strict=True):
+        after = np.flatnonzero(~purged[stop:limit]) + stop
         embargoed[after[:embargo]] = True
     embargoed &= ~purged
     train = np.flatnonzero(~in_test & ~purged & ~embargoed)
     if train.size == 0:
-        raise ConfigError(f"fold {fold} has no training observations left after purging")
+        raise ConfigError(f"{name} has no training observations left after purging")
     return Split(
         train=train,
         test=np.sort(test),
@@ -139,7 +142,8 @@ def purged_kfold(obs: LabeledObservations, config: PurgedKFoldConfig) -> tuple[S
     except ConfigError as exc:
         raise ConfigError(f"purged k-fold with {exc}") from exc
     return tuple(
-        purge_and_embargo(obs, group, config.embargo, fold) for fold, group in enumerate(groups)
+        purge_and_embargo(obs, group, config.embargo, f"fold {fold}")
+        for fold, group in enumerate(groups)
     )
 
 

@@ -1,5 +1,14 @@
 """Validation harness: splits, overfitting checks and the validation report (FR-V)."""
 
+from systokardia.validation.cpcv import (
+    MAX_SPLITS,
+    CpcvConfig,
+    CpcvPlan,
+    CpcvReport,
+    CpcvSplit,
+    cpcv,
+    cpcv_report,
+)
 from systokardia.validation.labels import IntArray, LabeledObservations
 from systokardia.validation.purged_kfold import (
     PurgedFold,
@@ -20,6 +29,11 @@ from systokardia.validation.walk_forward import (
 )
 
 __all__ = [
+    "MAX_SPLITS",
+    "CpcvConfig",
+    "CpcvPlan",
+    "CpcvReport",
+    "CpcvSplit",
     "FoldWindows",
     "IntArray",
     "LabeledObservations",
@@ -30,6 +44,8 @@ __all__ = [
     "WalkForwardConfig",
     "WalkForwardReport",
     "contiguous_groups",
+    "cpcv",
+    "cpcv_report",
     "purge_and_embargo",
     "purged_kfold",
     "purged_kfold_report",
