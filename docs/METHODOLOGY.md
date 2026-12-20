@@ -38,6 +38,15 @@ Hypotheses are registered in the ledger before testing. A null result is a valid
 6. **Multiple testing.** Holm and Benjamini-Hochberg corrections apply across a hypothesis family.
 7. **Baselines are mandatory.** Every ECG-based signal is reported against realized volatility, a GARCH-family model, and a naive benchmark.
 
+## Validation methods
+
+### Walk-forward evaluation (FR-V1)
+
+- **Definition.** Windows are counted in observations. Fold `k` tests the `test_size` observations starting at `train_size + gap + k * step`; `gap` observations before them are left out; training uses the `train_size` observations before the gap (rolling) or all observations from the first (anchored). Folds continue while a full test window fits. `step` is at least `test_size`, so test windows never overlap.
+- **No look-ahead.** Each observation carries the time its label's horizon closes. Every training label must end by the time the test window starts. A gap that is too short is refused, with the gap the fold would need; observations are never dropped silently.
+- **Assumptions.** Observation times are strictly increasing. The label end is supplied by the caller and is only as correct as that input.
+- **Limits.** Window sizes are counts, not calendar spans, so on irregular data (event bars) folds cover unequal stretches of time. Walk-forward uses each observation for testing at most once and gives one backtest path; purged k-fold and CPCV (Lopez de Prado, 2018, chapters 7 and 12) use the data more fully.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
