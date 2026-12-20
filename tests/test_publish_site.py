@@ -1,7 +1,8 @@
-"""Tests for bundle verification, site assembly and the deploy workflow (P1-39).
+"""Tests for bundle verification, site assembly and the deploy workflow (P1-39, P1-40).
 
 Bundles here are exported from test ledgers built from test values. The committed bundle in
-site/bundle is checked as it is.
+site/bundle is checked as it is. The static side of the site is the web app build (web/dist);
+these tests use a small stand-in directory, because the Python job does not run Node.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from systokardia.publish import bundle as bundle_module
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "pages-deploy.yml"
-STATIC = ROOT / "site" / "static"
+WEB = ROOT / "web"
 COMMITTED = ROOT / "site" / "bundle"
 NOW = datetime(2026, 12, 19, 8, 0, 0, tzinfo=UTC)
 NOBODY = LocalIdentity(paths=(), names=())
@@ -63,6 +64,17 @@ def bundle(tmp_path: Path) -> Path:
         ledger.record_dataset(dataset_input(period="2024-07"), now=NOW)
         export_static(ledger, tmp_path / "bundle", NOBODY)
     return tmp_path / "bundle"
+
+
+@pytest.fixture
+def static(tmp_path: Path) -> Path:
+    """A stand-in for the web app build: a page, the real _headers file and one asset."""
+    root = tmp_path / "static"
+    (root / "assets").mkdir(parents=True)
+    (root / "index.html").write_text("<!DOCTYPE html><title>test</title>\n", encoding="utf-8")
+    shutil.copyfile(WEB / "public" / "_headers", root / "_headers")
+    (root / "assets" / "app.js").write_text("export {};\n", encoding="utf-8")
+    return root
 
 
 def rewrite_manifest(root: Path, change: Any) -> None:
@@ -205,49 +217,49 @@ def test_wrong_tip_is_caught(bundle: Path) -> None:
 # ---------------------------------------------------------------- assemble_site
 
 
-def test_site_holds_the_static_pages_and_the_bundle(bundle: Path, tmp_path: Path) -> None:
-    count = assemble_site(STATIC, bundle, tmp_path / "dist")
+def test_site_holds_the_static_pages_and_the_bundle(
+    static: Path, bundle: Path, tmp_path: Path
+) -> None:
+    count = assemble_site(static, bundle, tmp_path / "dist")
     files = sorted(p.relative_to(tmp_path / "dist").as_posix() for p in tmp_path.glob("dist/**/*"))
     files = [f for f in files if (tmp_path / "dist" / f).is_file()]
     assert count == len(files) == 12
-    assert {"index.html", "_headers", "site.css", "bundle/manifest.json"} <= set(files)
+    assert {"index.html", "_headers", "assets/app.js", "bundle/manifest.json"} <= set(files)
     verify_bundle(tmp_path / "dist" / "bundle")
 
 
-def test_site_refuses_a_bad_bundle(bundle: Path, tmp_path: Path) -> None:
+def test_site_refuses_a_bad_bundle(static: Path, bundle: Path, tmp_path: Path) -> None:
     (bundle / "NOTICE.md").write_bytes(b"changed")
     with pytest.raises(DataError, match="does not match its hash"):
-        assemble_site(STATIC, bundle, tmp_path / "dist")
+        assemble_site(static, bundle, tmp_path / "dist")
     assert not (tmp_path / "dist").exists()
 
 
-def test_site_refuses_a_busy_out_dir(bundle: Path, tmp_path: Path) -> None:
+def test_site_refuses_a_busy_out_dir(static: Path, bundle: Path, tmp_path: Path) -> None:
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist" / "old.html").write_text("x")
     with pytest.raises(DataError, match="not an empty directory"):
-        assemble_site(STATIC, bundle, tmp_path / "dist")
+        assemble_site(static, bundle, tmp_path / "dist")
 
 
-def test_static_may_not_shadow_the_bundle(bundle: Path, tmp_path: Path) -> None:
-    static = tmp_path / "static"
-    shutil.copytree(STATIC, static)
+def test_static_may_not_shadow_the_bundle(static: Path, bundle: Path, tmp_path: Path) -> None:
     (static / "bundle").mkdir()
     (static / "bundle" / "manifest.json").write_text("{}")
     with pytest.raises(DataError, match="may not hold a 'bundle' entry"):
         assemble_site(static, bundle, tmp_path / "dist")
 
 
-def test_site_limits(bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_site_limits(
+    static: Path, bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(bundle_module, "MAX_FILES", 5)
     with pytest.raises(DataError, match="the limit is 5"):
-        assemble_site(STATIC, bundle, tmp_path / "a")
+        assemble_site(static, bundle, tmp_path / "a")
     monkeypatch.setattr(bundle_module, "MAX_FILES", 20_000)
-    big = tmp_path / "static"
-    shutil.copytree(STATIC, big)
-    (big / "big.bin").write_bytes(b"x" * 2000)
+    (static / "big.bin").write_bytes(b"x" * 2000)
     monkeypatch.setattr(bundle_module, "MAX_FILE_BYTES", 1500)
     with pytest.raises(DataError, match=r"big\.bin is larger than the site limit"):
-        assemble_site(big, bundle, tmp_path / "b")
+        assemble_site(static, bundle, tmp_path / "b")
 
 
 # ---------------------------------------------------------------- CLI and script
@@ -274,13 +286,15 @@ def _build_site_main() -> Any:
 
 
 def test_build_site_script(
+    static: Path,
     bundle: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     main = _build_site_main()
-    args = ["build_site.py", "--bundle", str(bundle), "--out", str(tmp_path / "dist")]
+    args = ["build_site.py", "--static", str(static), "--bundle", str(bundle)]
+    args += ["--out", str(tmp_path / "dist")]
     monkeypatch.setattr(sys, "argv", args)
     assert main() == 0
     assert "wrote 12 files" in capsys.readouterr().out
@@ -310,7 +324,7 @@ def test_workflow_permissions_are_read_only() -> None:
 
 def test_workflow_actions_are_pinned_by_commit() -> None:
     uses = re.findall(r"uses: (\S+)(.*)", WORKFLOW.read_text(encoding="utf-8"))
-    assert len(uses) == 5
+    assert len(uses) == 6
     for action, comment in uses:
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", action), action
         assert re.fullmatch(r" # v\d+\.\d+\.\d+", comment), comment
@@ -328,8 +342,15 @@ def test_workflow_skips_without_secrets_and_never_prints_them() -> None:
     assert "verify-static site/bundle" in text
 
 
+def test_workflow_builds_the_web_app_before_assembling() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    web = text.index("npm run check")
+    assert text.index("npm ci") < web < text.index("scripts/build_site.py")
+    assert "node-version-file: web/.nvmrc" in text
+
+
 def test_headers_are_strict() -> None:
-    headers = (STATIC / "_headers").read_text(encoding="utf-8")
+    headers = (WEB / "public" / "_headers").read_text(encoding="utf-8")
     assert headers.startswith("/*\n")
     assert "default-src 'self'" in headers
     assert "frame-ancestors 'none'" in headers
@@ -339,15 +360,14 @@ def test_headers_are_strict() -> None:
     assert "Permissions-Policy: " in headers
 
 
-def test_placeholder_page_is_honest_and_self_contained() -> None:
-    page = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert (
-        "Systokardia, work in progress. The ledger verification page arrives in the next change."
-        in page
-    )
+def test_web_page_loads_only_its_own_files() -> None:
+    page = (WEB / "index.html").read_text(encoding="utf-8")
     assert "Research tool. Not investment or medical advice. No order execution." in page
-    assert "<script" not in page
     assert "<style" not in page
     assert "style=" not in page
-    external = re.findall(r'(?:href|src)="(https?://[^"]+)"', page)
-    assert external == ["https://github.com/Fashich/Systokardia"]
+    scripts = re.findall(r"<script([^>]*)>(.*?)</script>", page, re.DOTALL)
+    assert scripts
+    for attributes, body in scripts:
+        assert 'src="' in attributes
+        assert not body.strip()
+    assert not re.findall(r'(?:href|src)="(?:https?:)?//', page)

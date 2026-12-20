@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+/* Design tokens from the web handoff (planning/design-handoff-web.md). Dark is the default. */
+:root {
+  --bg: #0a1424;
+  --panel: #111f33;
+  --border: #1e3250;
+  --text: #e6edf5;
+  --muted: #8fa3bd;
+  --accent: #14b8a6;
+  --warn: #f59e0b;
+  --fail: #ef4444;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f5f8fb;
+  --panel: #ffffff;
+  --border: #d7e0ea;
+  --text: #0b1f3a;
+  --muted: #5b6f87;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-line: var(--border);
+  --color-ink: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-warn: var(--warn);
+  --color-fail: var(--fail);
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --radius-sm: 2px;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+body {
+  font-family: var(--font-sans);
+  margin: 0;
+}
+
+/* Visible focus in both themes: the text color always contrasts with the background. */
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--accent);
+}
+
+/* The run strip never wraps; it scrolls sideways on narrow screens. */
+.strip {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
