@@ -75,6 +75,8 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.purged_kfold` (P1-09) cuts the observations into contiguous test folds and, for each, purges every other observation whose label interval meets the fold's information interval, then embargoes the next observations after the fold (`PurgedKFoldConfig`: number of folds, embargo in observations). `purge_and_embargo` works on any set of contiguous test groups, so CPCV reuses it. `purged_kfold_report` gives each fold's test range and how many observations were trained on, purged and embargoed.
 
+`validation.cpcv` (P1-10) builds combinatorial purged cross-validation from `CpcvConfig` (`N` groups, `k` test groups per split, embargo): `C(N, k)` splits, each purged and embargoed around every run of test observations, and `C(N - 1, k - 1)` backtest paths, where path `p` takes for each group the `p`-th split that tests it. Configurations over `MAX_SPLITS` (10,000) splits are refused. `cpcv_report` gives the group ranges, each split's test groups and role sizes, and the paths.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
