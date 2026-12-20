@@ -67,6 +67,12 @@ The bundle is exported locally and committed in `site/bundle/`, because CI has n
 
 The public web app (`web/`, P1-40) is static: an Overview screen and a Verify screen in the app shell from the design handoff, with only the screens that exist listed in the rail. It loads the bundle at runtime and shows only values read from it; a missing or failing bundle is shown as a failure, never filled with sample values. The verifier parses JSON with its own parser that keeps every number's text, rebuilds canonical JSON (keys by Unicode code point, Python's ASCII escapes) and checks file hashes, the bundle hash, each record hash and each `prev_hash` link with WebCrypto SHA-256. Its Vitest suite runs the shared vectors in `tests/vectors/canonical_json.json` and the committed bundle.
 
+## Validation splits
+
+`validation.labels.LabeledObservations` holds, for each observation, the time it is known and the time its label's horizon closes, as integers in one caller-chosen unit. The label of observation `i` uses the information in `(obs_time[i], label_end[i]]`, so two labels share information only if these half-open intervals intersect; for a return series each label ends at the next observation. `validation.splits.Split` holds the train and test indices of one split plus the gap, purged and embargoed observations, for reporting. Splits are pure functions of the observations and a configuration.
+
+`validation.walk_forward` (P1-08) builds rolling or anchored walk-forward folds from `WalkForwardConfig` (train, gap and test sizes and the step, in observations). Every training label must end by the time its test window starts; a gap shorter than the label horizon is refused with the gap that fold needs. `walk_forward_report` gives the fold ranges and how many observations were tested, skipped between test windows, or left after the last one, as versioned canonical JSON.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
