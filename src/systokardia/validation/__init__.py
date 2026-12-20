@@ -16,6 +16,19 @@ from systokardia.validation.cpcv import (
     cpcv,
     cpcv_report,
 )
+from systokardia.validation.dsr import (
+    EULER_GAMMA,
+    DeflatedSharpe,
+    DsrConfig,
+    ReturnMoments,
+    TrialCounts,
+    deflated_sharpe,
+    deflated_sharpe_for_run,
+    expected_max_sharpe,
+    ledger_trials,
+    probabilistic_sharpe,
+    return_moments,
+)
 from systokardia.validation.labels import IntArray, LabeledObservations
 from systokardia.validation.purged_kfold import (
     PurgedFold,
@@ -37,6 +50,7 @@ from systokardia.validation.walk_forward import (
 )
 
 __all__ = [
+    "EULER_GAMMA",
     "MAX_SPLITS",
     "STATISTICS",
     "BootstrapConfig",
@@ -45,6 +59,8 @@ __all__ = [
     "CpcvPlan",
     "CpcvReport",
     "CpcvSplit",
+    "DeflatedSharpe",
+    "DsrConfig",
     "FoldWindows",
     "IntArray",
     "LabeledObservations",
@@ -52,15 +68,23 @@ __all__ = [
     "PurgedFold",
     "PurgedKFoldConfig",
     "PurgedKFoldReport",
+    "ReturnMoments",
     "Split",
+    "TrialCounts",
     "WalkForwardConfig",
     "WalkForwardReport",
     "contiguous_groups",
     "cpcv",
     "cpcv_report",
+    "deflated_sharpe",
+    "deflated_sharpe_for_run",
+    "expected_max_sharpe",
+    "ledger_trials",
+    "probabilistic_sharpe",
     "purge_and_embargo",
     "purged_kfold",
     "purged_kfold_report",
+    "return_moments",
     "stationary_bootstrap",
     "stationary_indices",
     "walk_forward",
