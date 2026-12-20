@@ -56,6 +56,15 @@ Lopez de Prado (2018), chapter 7.
 - **Differences from the book's code.** Purging follows label intervals rather than index positions, so a long label far before a fold is purged too; with labels that end in time order the two agree. The embargo is counted in observations after purging, not as a fraction of the sample. A fold with no training observation left is an error.
 - **Limits.** Training data on both sides of a test fold means later information trains a model tested on earlier data. That is acceptable for estimating out-of-sample error on stationary relations, not for simulating live trading; walk-forward covers that case.
 
+### Combinatorial purged cross-validation (FR-V2)
+
+Lopez de Prado (2018), chapter 12.
+
+- **Definition.** The observations form `N` contiguous groups, sizes differing by at most one. Each choice of `k` test groups is a split: `C(N, k)` splits in lexicographic order. Each split is purged and embargoed as in purged k-fold, around every run of contiguous test observations; an embargo looks only up to the next test run.
+- **Paths.** Each group is tested in `C(N - 1, k - 1) = k / N * C(N, k)` splits, the number of paths. Path `p` uses, for every group, the `p`-th split that tests it, so each path is one out-of-sample backtest over all observations and every split's test groups are used once across the paths.
+- **Reduction.** With `k = 1` it is purged k-fold with one path.
+- **Limits.** The paths share training data, so they are not independent; their spread understates the uncertainty of a single strategy's performance. The number of splits grows combinatorially; more than 10,000 splits is refused.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
