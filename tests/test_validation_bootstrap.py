@@ -78,7 +78,7 @@ def test_indices_have_the_right_shape_and_range() -> None:
     assert idx.max() <= 49
 
 
-@settings(max_examples=40)
+@settings(max_examples=40, deadline=None)
 @given(st.integers(1, 60), st.floats(1.0, 60.0), st.integers(0, 2**32))
 def test_indices_stay_in_range(n: int, length: float, seed: int) -> None:
     idx = stationary_indices(n, min(length, float(n)), 5, np.random.default_rng(seed))

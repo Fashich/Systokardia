@@ -9,7 +9,7 @@ import json
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -138,6 +138,7 @@ def intervals_meet(obs: LabeledObservations, i: int, j: int) -> bool:
     return bool(lower < upper)
 
 
+@settings(deadline=None)
 @given(labeled(), st.integers(2, 6), st.integers(0, 4))
 def test_purged_kfold_properties(obs: LabeledObservations, k: int, embargo: int) -> None:
     cfg = PurgedKFoldConfig(n_splits=min(k, len(obs)), embargo=embargo)

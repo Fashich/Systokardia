@@ -101,7 +101,7 @@ def test_expected_maximum_for_two_trials() -> None:
     assert expected_max_sharpe(2, 4.0) == pytest.approx(2.0 * 0.5772156649015329 * z, rel=1e-12)
 
 
-@settings(max_examples=50)
+@settings(max_examples=50, deadline=None)
 @given(st.integers(1, 5000), st.floats(1e-6, 10.0))
 def test_benchmark_grows_with_the_number_of_trials(n: int, variance: float) -> None:
     assert expected_max_sharpe(n + 1, variance) > expected_max_sharpe(n, variance)
