@@ -86,6 +86,17 @@ Bailey and Lopez de Prado (2014).
 - **Checks.** The paper's numerical example is reproduced (0.9004 at `N = 100`, 0.9505 at `N = 46`, and for normal returns the 95% level crossed at `N = 88`). On synthetic zero-edge data the best of 20 trials passed a 0.95 threshold without deflation in 60 to 66% of cases, and with deflation in at most 0.5%. A single zero-edge trial passes at about the nominal 5%.
 - **Known limits.** The expected maximum assumes normally distributed, independent trial Sharpe ratios. Skewness and kurtosis are plain sample moments without small-sample correction, so short or heavy-tailed series give noisy values.
 
+### Probability of backtest overfitting (FR-V4)
+
+Bailey, Borwein, Lopez de Prado and Zhu (2017), combinatorially symmetric cross-validation.
+
+- **Definition.** The `T` by `N` matrix of trial returns is cut into `S` contiguous blocks (`S` even). Every choice of `S / 2` blocks is an in-sample set, and the other blocks are its out-of-sample set. For each of the `C(S, S/2)` combinations, the trial with the best in-sample performance is ranked among all trials out of sample (rank 1 is the worst, ties get the average rank). The logit of `rank / (N + 1)` is recorded, and PBO is the share of logits at or below zero, where the in-sample winner did no better than the out-of-sample median.
+- **Performance.** The per-observation Sharpe ratio by default, or the mean return.
+- **Ties.** Trials tied for the best in-sample value have their relative ranks averaged, so the result does not depend on trial order. With all trials identical every logit is zero and PBO is 1: when trials cannot be told apart, selection gains nothing over the median.
+- **Degradation.** For each combination, the in-sample value of the selection is paired with its out-of-sample value. The result reports the least-squares slope and intercept of those pairs and the share of out-of-sample losses.
+- **Limits.** `S` is capped at 16 (12870 combinations), and the cap is part of the result. Blocks differ in size by at most one row. The combinations share data, so PBO from one matrix is noisy: on 20 seeds of pure noise (20 trials, 1000 observations), PBO ranged from 0.13 to 0.86 around a mean of 0.47. A planted edge gave PBO 0. PBO says whether selection was overfit, not whether the selected trial is profitable.
+- **Not computable.** Fewer than two trials, fewer than `2 * S` observations, or, for the Sharpe ratio, a trial that is constant on some in-sample or out-of-sample set.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.

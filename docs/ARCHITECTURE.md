@@ -81,6 +81,8 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.dsr` (P1-12) computes the deflated Sharpe ratio. `ledger_trials` reads the trial count and the variance of the stored trial statistics for a recorded run from the ledger, as the family stood when the run was recorded; `deflated_sharpe_for_run` combines it with the run's returns. The ledger is only read.
 
+`validation.pbo` (P1-13) estimates the probability of backtest overfitting from a matrix of trial returns. The report includes the logit of every combination and the in-sample against out-of-sample degradation.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
