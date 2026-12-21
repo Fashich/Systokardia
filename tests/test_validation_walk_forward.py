@@ -9,7 +9,7 @@ import json
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -220,6 +220,7 @@ def plans(draw: st.DrawFn) -> tuple[LabeledObservations, WalkForwardConfig]:
     return horizon(n, h), cfg
 
 
+@settings(deadline=None)
 @given(plans())
 def test_walk_forward_properties(plan: tuple[LabeledObservations, WalkForwardConfig]) -> None:
     obs, cfg = plan

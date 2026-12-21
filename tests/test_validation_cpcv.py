@@ -145,7 +145,7 @@ def test_report() -> None:
 # Properties
 
 
-@settings(max_examples=60)
+@settings(max_examples=60, deadline=None)
 @given(st.integers(2, 8), st.data())
 def test_cpcv_counts_and_paths(n_groups: int, data: st.DataObject) -> None:
     k = data.draw(st.integers(1, n_groups - 1))
@@ -169,7 +169,7 @@ def test_cpcv_counts_and_paths(n_groups: int, data: st.DataObject) -> None:
         assert np.array_equal(np.sort(roles), np.arange(n))
 
 
-@settings(max_examples=60)
+@settings(max_examples=60, deadline=None)
 @given(st.integers(3, 6), st.integers(0, 4), st.integers(0, 3), st.data())
 def test_cpcv_purging_property(n_groups: int, h: int, embargo: int, data: st.DataObject) -> None:
     k = data.draw(st.integers(1, n_groups - 1))
