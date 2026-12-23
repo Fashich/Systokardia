@@ -30,6 +30,12 @@ from systokardia.validation.dsr import (
     return_moments,
 )
 from systokardia.validation.labels import IntArray, LabeledObservations
+from systokardia.validation.multiple_testing import (
+    CorrectedTest,
+    CorrectionConfig,
+    CorrectionReport,
+    correct_p_values,
+)
 from systokardia.validation.pbo import MAX_BLOCKS, Degradation, PboConfig, PboReport, pbo
 from systokardia.validation.purged_kfold import (
     PurgedFold,
@@ -57,6 +63,9 @@ __all__ = [
     "STATISTICS",
     "BootstrapConfig",
     "BootstrapInterval",
+    "CorrectedTest",
+    "CorrectionConfig",
+    "CorrectionReport",
     "CpcvConfig",
     "CpcvPlan",
     "CpcvReport",
@@ -79,6 +88,7 @@ __all__ = [
     "WalkForwardConfig",
     "WalkForwardReport",
     "contiguous_groups",
+    "correct_p_values",
     "cpcv",
     "cpcv_report",
     "deflated_sharpe",
