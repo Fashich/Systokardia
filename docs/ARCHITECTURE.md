@@ -85,6 +85,8 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.multiple_testing` (P1-14) adjusts a set of named p-values with Holm or Benjamini-Hochberg and decides each test at a given `alpha`. The method names match the `multiple_testing` field of a registration.
 
+`validation.min_length` (P1-15) gives the minimum track record length for observed moments and the minimum backtest length for a number of trials and a target Sharpe ratio. It reuses the moments and the expected maximum of `validation.dsr`.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.

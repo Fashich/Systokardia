@@ -107,6 +107,17 @@ Holm (1979); Benjamini and Hochberg (1995).
 - **Known limits.** The correction is valid only if every test that was run is in the input. The function cannot detect tests that were left out. Benjamini-Hochberg has no guarantee under arbitrary dependence, which matters for metrics computed on the same series.
 - **Not computable.** An empty set of tests.
 
+### Minimum track record and backtest length (FR-V7)
+
+Bailey and Lopez de Prado (2012); Bailey, Borwein, Lopez de Prado and Zhu (2014).
+
+- **Units.** Lengths are in observations and Sharpe ratios are per observation. An annualized Sharpe ratio must first be divided by the square root of the periods per year. The length in years is added when the frequency is given.
+- **Minimum track record length.** The number of observations at which the probabilistic Sharpe ratio reaches the confidence level, with the observed Sharpe ratio, skewness and kurtosis held fixed: `1 + (1 - g3 * SR + (g4 - 1) / 4 * SR^2) * (Phi^-1(confidence) / (SR - SR*))^2`.
+- **Minimum backtest length.** The number of observations below which the best of `N` trials of no skill is expected to show the target Sharpe ratio or more: `(z(N) / target)^2`, where `z(N)` is the expected maximum of `N` standard normal draws used by the deflated Sharpe ratio. For an annualized target of 1, five years are enough for 45 trials and not for 46.
+- **Assumptions.** The backtest length treats trials as independent and the variance of a no-skill Sharpe ratio as `1 / n`. In a simulation of 20 no-skill trials with a target of 0.2, the mean best Sharpe ratio at the minimum length was 0.199.
+- **Known limits.** Both are necessary lengths, not proof of skill. The track record length uses the observed moments as if they were the true ones, so it is itself uncertain on short series. The confidence default of 0.95 is a convention.
+- **Not computable.** A Sharpe ratio at or below the benchmark, a non-positive variance term, or a single trial.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
@@ -127,7 +138,9 @@ VaR is backtested with the Kupiec (1995) unconditional coverage test and the Chr
 
 ## References
 
+- Bailey, D. H., Borwein, J. M., Lopez de Prado, M., and Zhu, Q. J. (2014). Pseudo-mathematics and financial charlatanism: the effects of backtest overfitting on out-of-sample performance. *Notices of the American Mathematical Society*, 61(5), 458-471.
 - Bailey, D. H., Borwein, J. M., Lopez de Prado, M., and Zhu, Q. J. (2017). The probability of backtest overfitting. *Journal of Computational Finance*, 20(4), 39-69.
+- Bailey, D. H., and Lopez de Prado, M. (2012). The Sharpe ratio efficient frontier. *Journal of Risk*, 15(2), 3-44.
 - Bailey, D. H., and Lopez de Prado, M. (2014). The deflated Sharpe ratio. *Journal of Portfolio Management*, 40(5), 94-107.
 - Benjamini, Y., and Hochberg, Y. (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society, Series B*, 57(1), 289-300.
 - Christoffersen, P. F. (1998). Evaluating interval forecasts. *International Economic Review*, 39(4), 841-862.
