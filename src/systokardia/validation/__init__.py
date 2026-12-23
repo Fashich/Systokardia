@@ -30,6 +30,14 @@ from systokardia.validation.dsr import (
     return_moments,
 )
 from systokardia.validation.labels import IntArray, LabeledObservations
+from systokardia.validation.min_length import (
+    BacktestLengthConfig,
+    MinBacktestLength,
+    MinTrackRecord,
+    TrackRecordConfig,
+    min_backtest_length,
+    min_track_record_length,
+)
 from systokardia.validation.multiple_testing import (
     CorrectedTest,
     CorrectionConfig,
@@ -61,6 +69,7 @@ __all__ = [
     "MAX_BLOCKS",
     "MAX_SPLITS",
     "STATISTICS",
+    "BacktestLengthConfig",
     "BootstrapConfig",
     "BootstrapInterval",
     "CorrectedTest",
@@ -76,6 +85,8 @@ __all__ = [
     "FoldWindows",
     "IntArray",
     "LabeledObservations",
+    "MinBacktestLength",
+    "MinTrackRecord",
     "NotComputable",
     "PboConfig",
     "PboReport",
@@ -84,6 +95,7 @@ __all__ = [
     "PurgedKFoldReport",
     "ReturnMoments",
     "Split",
+    "TrackRecordConfig",
     "TrialCounts",
     "WalkForwardConfig",
     "WalkForwardReport",
@@ -95,6 +107,8 @@ __all__ = [
     "deflated_sharpe_for_run",
     "expected_max_sharpe",
     "ledger_trials",
+    "min_backtest_length",
+    "min_track_record_length",
     "pbo",
     "probabilistic_sharpe",
     "purge_and_embargo",
