@@ -35,7 +35,7 @@ Hypotheses are registered in the ledger before testing. A null result is a valid
 3. **Honest trial counts.** The Deflated Sharpe Ratio (Bailey and Lopez de Prado, 2014) reads the number of trials from the ledger, so exploration cannot be hidden.
 4. **Overfitting probability.** The Probability of Backtest Overfitting is estimated with combinatorially symmetric cross-validation (Bailey, Borwein, Lopez de Prado, and Zhu, 2017).
 5. **Uncertainty everywhere.** Every reported statistic carries an interval from the stationary bootstrap (Politis and Romano, 1994).
-6. **Multiple testing.** Holm and Benjamini-Hochberg corrections apply across a hypothesis family.
+6. **Multiple testing.** Holm applies across the two primary hypotheses when a release reports both. Benjamini-Hochberg applies inside a family for secondary results (ADR 0006 section 5).
 7. **Baselines are mandatory.** Every ECG-based signal is reported against realized volatility, a GARCH-family model, and a naive benchmark.
 
 ## Validation methods
@@ -97,6 +97,16 @@ Bailey, Borwein, Lopez de Prado and Zhu (2017), combinatorially symmetric cross-
 - **Limits.** `S` is capped at 16 (12870 combinations), and the cap is part of the result. Blocks differ in size by at most one row. The combinations share data, so PBO from one matrix is noisy: on 20 seeds of pure noise (20 trials, 1000 observations), PBO ranged from 0.13 to 0.86 around a mean of 0.47. A planted edge gave PBO 0. PBO says whether selection was overfit, not whether the selected trial is profitable.
 - **Not computable.** Fewer than two trials, fewer than `2 * S` observations, or, for the Sharpe ratio, a trial that is constant on some in-sample or out-of-sample set.
 
+### Multiple-testing correction (FR-V6)
+
+Holm (1979); Benjamini and Hochberg (1995).
+
+- **Definition.** For `m` sorted p-values, the Holm adjusted value is the running maximum of `(m - j + 1) * p(j)`. The Benjamini-Hochberg adjusted value is the running minimum, from the largest p-value down, of `m / j * p(j)`. Both are capped at 1. A test is rejected when its adjusted p-value is at or below `alpha`.
+- **What is controlled.** Holm controls the probability of any false rejection, under every kind of dependence between tests. Benjamini-Hochberg controls the expected share of false rejections among the rejections, for independent or positively dependent tests only.
+- **Use.** The method and `alpha` have no defaults; they come from the registration. No cross-family adjustment is applied beyond Holm on the two primary tests.
+- **Known limits.** The correction is valid only if every test that was run is in the input. The function cannot detect tests that were left out. Benjamini-Hochberg has no guarantee under arbitrary dependence, which matters for metrics computed on the same series.
+- **Not computable.** An empty set of tests.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
@@ -119,9 +129,11 @@ VaR is backtested with the Kupiec (1995) unconditional coverage test and the Chr
 
 - Bailey, D. H., Borwein, J. M., Lopez de Prado, M., and Zhu, Q. J. (2017). The probability of backtest overfitting. *Journal of Computational Finance*, 20(4), 39-69.
 - Bailey, D. H., and Lopez de Prado, M. (2014). The deflated Sharpe ratio. *Journal of Portfolio Management*, 40(5), 94-107.
+- Benjamini, Y., and Hochberg, Y. (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society, Series B*, 57(1), 289-300.
 - Christoffersen, P. F. (1998). Evaluating interval forecasts. *International Economic Review*, 39(4), 841-862.
 - Cox, D. R. (1972). Regression models and life-tables. *Journal of the Royal Statistical Society: Series B*, 34(2), 187-220.
 - Fine, J. P., and Gray, R. J. (1999). A proportional hazards model for the subdistribution of a competing risk. *Journal of the American Statistical Association*, 94(446), 496-509.
+- Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65-70.
 - Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*, 3(2), 73-84.
 - Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
 - McNeil, A. J., Frey, R., and Embrechts, P. (2015). *Quantitative Risk Management* (rev. ed.). Princeton University Press.

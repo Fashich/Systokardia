@@ -83,6 +83,8 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.pbo` (P1-13) estimates the probability of backtest overfitting from a matrix of trial returns. The report includes the logit of every combination and the in-sample against out-of-sample degradation.
 
+`validation.multiple_testing` (P1-14) adjusts a set of named p-values with Holm or Benjamini-Hochberg and decides each test at a given `alpha`. The method names match the `multiple_testing` field of a registration.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
