@@ -29,6 +29,7 @@ dependencies = [
     "pyarrow>=26",
     "pydantic>=2.10",
     "rich>=13.9",
+    "scipy>=1.14",
     "typer>=0.15",
 ]
 
