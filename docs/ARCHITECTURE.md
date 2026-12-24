@@ -87,6 +87,8 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.min_length` (P1-15) gives the minimum track record length for observed moments and the minimum backtest length for a number of trials and a target Sharpe ratio. It reuses the moments and the expected maximum of `validation.dsr`.
 
+`validation.baselines` (P1-16) holds the baseline variance forecasters behind one interface: `fit` on training data, then `one_step` forecasts that use only earlier observations. `out_of_sample` runs a forecaster over walk-forward splits. `validation.garch` estimates the GARCH models with SciPy, and `validation.forecast_comparison` has the losses and the Diebold-Mariano test.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.

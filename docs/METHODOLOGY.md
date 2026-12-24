@@ -118,6 +118,19 @@ Bailey and Lopez de Prado (2012); Bailey, Borwein, Lopez de Prado and Zhu (2014)
 - **Known limits.** Both are necessary lengths, not proof of skill. The track record length uses the observed moments as if they were the true ones, so it is itself uncertain on short series. The confidence default of 0.95 is a convention.
 - **Not computable.** A Sharpe ratio at or below the benchmark, a non-positive variance term, or a single trial.
 
+### Baselines and forecast comparison (FR-V8)
+
+Bollerslev (1986); Glosten, Jagannathan and Runkle (1993); Diebold and Mariano (1995).
+
+- **Target.** The variance of the next observation. The realized variance is given by the caller; without intraday data it is the squared return, which is unbiased for a small mean return but very noisy.
+- **Forecasters.** The mean of the last `window` realized variances, the last value, the mean of all earlier values in the fold, GARCH(1,1) and GJR-GARCH(1,1). A forecast for observation `t` uses observations before `t` only. Parameters come from the training window of each fold.
+- **GARCH estimation.** Gaussian quasi-maximum likelihood on returns minus their training mean, from four fixed starting points. Persistence is limited to 0.9999. A fit that does not converge is "not computable" with the optimizer's message, and one failed fold makes the whole out-of-sample result "not computable". Parameters that end on a constraint are named in the result.
+- **Losses.** Squared error and QLIKE, `ln(f) + y / f`. Both rank forecasts consistently with a noisy unbiased proxy (Patton, 2011). QLIKE needs positive forecasts, so it is "not computable" for the last value of a zero squared return.
+- **Diebold-Mariano test.** The loss difference is tested with a Bartlett long-run variance (Newey and West, 1987), the small-sample correction of Harvey, Leybourne and Newbold (1997) and Student's t. The default number of lags is the larger of the horizon minus one and `floor(4 * (n / 100)^(2/9))`, a convention that is recorded.
+- **Checks.** On 40 simulated series of 4000 returns, the mean GARCH estimates were 0.081 and 0.897 for true values of 0.08 and 0.90.
+- **Known limits.** Forecasts are one step ahead; EGARCH is not implemented. With 1000 training returns, GARCH estimates vary a lot (`beta` had a standard deviation of 0.07). The Diebold-Mariano test rejects too often when loss differences are dependent: about 10% instead of 5% for a coefficient of 0.5 and 100 observations. It compares forecasts, not models, and its usual theory does not cover nested models with estimated parameters.
+- **Not computable.** For the test: too few losses, identical losses, or a constant loss difference.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
@@ -143,13 +156,19 @@ VaR is backtested with the Kupiec (1995) unconditional coverage test and the Chr
 - Bailey, D. H., and Lopez de Prado, M. (2012). The Sharpe ratio efficient frontier. *Journal of Risk*, 15(2), 3-44.
 - Bailey, D. H., and Lopez de Prado, M. (2014). The deflated Sharpe ratio. *Journal of Portfolio Management*, 40(5), 94-107.
 - Benjamini, Y., and Hochberg, Y. (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society, Series B*, 57(1), 289-300.
+- Bollerslev, T. (1986). Generalized autoregressive conditional heteroskedasticity. *Journal of Econometrics*, 31(3), 307-327.
 - Christoffersen, P. F. (1998). Evaluating interval forecasts. *International Economic Review*, 39(4), 841-862.
 - Cox, D. R. (1972). Regression models and life-tables. *Journal of the Royal Statistical Society: Series B*, 34(2), 187-220.
+- Diebold, F. X., and Mariano, R. S. (1995). Comparing predictive accuracy. *Journal of Business and Economic Statistics*, 13(3), 253-263.
 - Fine, J. P., and Gray, R. J. (1999). A proportional hazards model for the subdistribution of a competing risk. *Journal of the American Statistical Association*, 94(446), 496-509.
+- Glosten, L. R., Jagannathan, R., and Runkle, D. E. (1993). On the relation between the expected value and the volatility of the nominal excess return on stocks. *Journal of Finance*, 48(5), 1779-1801.
+- Harvey, D., Leybourne, S., and Newbold, P. (1997). Testing the equality of prediction mean squared errors. *International Journal of Forecasting*, 13(2), 281-291.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65-70.
 - Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*, 3(2), 73-84.
 - Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
 - McNeil, A. J., Frey, R., and Embrechts, P. (2015). *Quantitative Risk Management* (rev. ed.). Princeton University Press.
+- Newey, W. K., and West, K. D. (1987). A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix. *Econometrica*, 55(3), 703-708.
+- Patton, A. J. (2011). Volatility forecast comparison using imperfect volatility proxies. *Journal of Econometrics*, 160(1), 246-256.
 - Patton, A., Politis, D. N., and White, H. (2009). Correction to "Automatic block-length selection for the dependent bootstrap". *Econometric Reviews*, 28(4), 372-375.
 - Peng, C.-K., et al. (1994). Mosaic organization of DNA nucleotides. *Physical Review E*, 49(2), 1685-1689.
 - Politis, D. N., and Romano, J. P. (1994). The stationary bootstrap. *Journal of the American Statistical Association*, 89(428), 1303-1313.
