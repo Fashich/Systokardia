@@ -73,7 +73,13 @@ Politis and Romano (1994).
 - **Statistics.** Mean, sample standard deviation (`ddof = 1`) and Sharpe ratio (mean over standard deviation), all per observation and never annualized.
 - **Block length.** Given by the caller, or `n ** (1/3)` by default. The cube root matches the rate of the optimal block length (Politis and White, 2004) but not its data-driven constant; it is a convention and is recorded with each result. The automatic choice of Politis and White, with the correction of Patton, Politis and White (2009), is not implemented yet.
 - **Not computable.** Fewer than `min_observations` (default 20) observations, a constant series, or any resample on which the statistic has no value.
-- **Known limits.** Block bootstraps understate the variance of the mean in finite samples. For iid data the understatement is about `2L / n`, from centring at the sample mean. At `n = 200` the 95% interval for the mean covered the true value about 94% of the time on iid normal data and about 88 to 90% on an AR(1) series with coefficient 0.5, where the bootstrap variance was about 0.73 of the true variance. Ignoring the dependence (`L = 1`) gave about 70% on the same AR(1) data. Intervals on short, dependent series should be read as somewhat too narrow. The shortfall shrinks with length: with the exact bootstrap variance and a normal interval for the mean of iid normal data, coverage was 93.7% at `n = 250`, 94.6% at `n = 1000` and 95.0% at `n = 4000`. In the validation report this makes the bootstrap flag slightly too easy to pass on short series.
+- **Known limits.** Block bootstraps understate the variance of the mean in finite samples. For iid data the understatement is about `2L / n`, from centring at the sample mean. At `n = 200` the 95% interval for the mean covered the true value about 94% of the time on iid normal data and about 88 to 90% on an AR(1) series with coefficient 0.5, where the bootstrap variance was about 0.73 of the true variance. Ignoring the dependence (`L = 1`) gave about 70% on the same AR(1) data. Intervals on short, dependent series should be read as somewhat too narrow. The shortfall shrinks with length: with the exact bootstrap variance and a normal interval for the mean of iid normal data, coverage was 93.7% at `n = 250`, 94.6% at `n = 1000` and 95.0% at `n = 4000`. In the validation report this would make the bootstrap flag too easy to pass on short series, so its flag is at best a warning below 500 observations, and the report prints the measured coverage.
+- **Measured coverage of the Sharpe ratio interval.** Independent normal returns without edge, default block length, 500 resamples, 4000 series per size (3000 at `n = 500`, 2000 at `n = 1000`); the standard error is 0.4 to 0.5 points for the 95% interval. Dependent or heavy-tailed returns can be covered less.
+
+| Observations | 25 | 50 | 100 | 250 | 500 | 1000 |
+|---|---|---|---|---|---|---|
+| 95% interval | 89.6% | 91.6% | 92.6% | 93.7% | 94.3% | 94.8% |
+| 90% interval | 84.1% | 86.4% | 86.7% | 88.6% | 88.8% | 89.6% |
 
 ### Deflated Sharpe ratio (FR-V3)
 
@@ -131,6 +137,31 @@ Bollerslev (1986); Glosten, Jagannathan and Runkle (1993); Diebold and Mariano (
 - **Known limits.** Forecasts are one step ahead; EGARCH is not implemented. With 1000 training returns, GARCH estimates vary a lot (`beta` had a standard deviation of 0.07). The Diebold-Mariano test rejects too often when loss differences are dependent: about 10% instead of 5% for a coefficient of 0.5 and 100 observations. It compares forecasts, not models, and its usual theory does not cover nested models with estimated parameters.
 - **Not computable.** For the test: too few losses, identical losses, or a constant loss difference.
 
+### Forecast calibration (FR-V8)
+
+Mincer and Zarnowitz (1969).
+
+- **Definition.** The realized value is regressed on the forecast, `y = a + b f + e`. A calibrated forecast has `a = 0` and `b = 1`, and one Wald test covers both. Two separate tests would miss defects that the two estimates share.
+- **Overlapping horizons.** Forecasts several steps ahead have correlated errors, so the covariance is that of Newey and West (1987). The number of lags is the larger of `2 (h - 1)` and `floor(1.3 sqrt(n))`, the second being the rule of Lazarus, Lewis, Stock and Watson (2018). They advise fixed-b critical values; this code approximates them with an F distribution whose degrees of freedom follow from the kernel. The test uses the errors under the hypothesis; the printed standard errors use the regression residuals. These choices were made by comparing false-alarm rates in simulation.
+- **Variance forecasts.** Errors of a variance forecast grow with its level, so a few turbulent periods dominate the plain regression. The flag therefore follows the weighted regression `y / f = a / f + b + e / f` (the generalised least squares form of Patton and Sheppard, 2009). The plain regression is printed next to it. The weighted one needs positive forecasts.
+- **Why not on logs.** The mean of a logarithm lies below the logarithm of the mean. With a noisy realized variance, a regression on logs rejects a perfect forecast (Patton and Sheppard, 2009, section 2.2). With squared normal returns the intercept is -1.27 instead of 0.
+- **Probabilities.** The test is for point forecasts. For a probability it is "not applicable".
+- **Measured rates.** Share of rejections at the 5% level, from 10,000 to 20,000 calibrated series and a tenth of that with a defect. The realized value is one squared normal draw (horizon 1) or the mean of five overlapping ones (horizon 5). "Shifted" adds 40% of the mean variance; "too flat" keeps 40% of the variation around the right mean.
+
+| Observations | Horizon | Calibrated, weighted | Calibrated, plain | Shifted, weighted | Too flat, weighted |
+|---|---|---|---|---|---|
+| 100 | 1 | 6.2% | 5.4% | 76% | 33% |
+| 100 | 5 | 8.7% | 7.6% | 78% | 44% |
+| 250 | 1 | 5.9% | 5.0% | 98% | 73% |
+| 250 | 5 | 7.4% | 6.3% | 99% | 82% |
+| 500 | 1 | 5.8% | 5.1% | 100% | 97% |
+| 500 | 5 | 6.8% | 6.0% | 100% | 99% |
+| 1000 | 1 | 5.7% | 5.3% | 100% | 100% |
+| 1000 | 5 | 6.2% | 5.6% | 100% | 100% |
+
+- **Known limits.** The test rejects slightly too often, most of all with few observations and long horizons. A pass is not proof of calibration: with 100 observations most forecasts that are too flat go unnoticed, so read the standard errors. It says nothing about forecasts that are calibrated but uninformative; the baselines cover that.
+- **Not computable.** Fewer than `min_observations` (default 100) values, too few for the lags, a constant forecast, or an exact fit.
+
 ### Validation report (FR-V9)
 
 One report per evaluated trial, with a flag for each method. A flag is a summary; the raw numbers are always printed with it. The thresholds are conventions of this project, not laws.
@@ -143,19 +174,21 @@ Thresholds version 1:
 | Purged k-fold and CPCV | 5% quantile of the path Sharpe ratios above 0 | only the median above 0 | median not above 0 |
 | Deflated Sharpe ratio | at least 0.95 | at least 0.90 | below 0.90 |
 | PBO | at most 0.05 | at most 0.50 | above 0.50 |
-| Stationary bootstrap | lower bound of the 95% interval of the Sharpe ratio above 0 | only that of the 90% interval | neither |
+| Stationary bootstrap | lower bound of the 95% interval of the Sharpe ratio above 0, and at least 500 observations | only that of the 90% interval, or fewer than 500 observations | neither |
 | Multiple testing (alpha 0.05) | evaluated test significant after the correction | only before it | not significant |
 | Baselines (alpha 0.05) | significantly better than every baseline | lower mean loss than every baseline, not all significant | not better than some baseline |
+| Forecast calibration | p-value of the joint test at least 0.10 | at least 0.05 | below 0.05 |
 | Known-answer tests | all passed | (none) | any failed |
 
-- **Where they come from.** Rejecting a PBO above 0.05 is described as customary by Bailey, Borwein, Lopez de Prado and Zhu (2017). 0.95 and 0.05 are the usual 5% level. All warn bounds and the first two rows are choices of this project.
+- **Where they come from.** Rejecting a PBO above 0.05 is described as customary by Bailey, Borwein, Lopez de Prado and Zhu (2017). 0.95 and 0.05 are the usual 5% level. All warn bounds, the first two rows, the calibration bounds and the 500 observations are choices of this project. Version 1 was completed with the calibration bounds, the bootstrap minimum and the lists of sections that do not apply on 2026-12-26, before any case study was run.
 - **Versions.** The version, its hash and every value are part of the report and of its configuration hash. A published version is never edited; new values get a new version.
 - **Costs.** Every return-based number is net of fees and slippage: `net = gross - turnover * (fee_bps + slippage_bps) / 10000`. The assumptions and their source are printed. Forecast losses involve no trades, so no costs apply to them.
 - **Overall flag.** If a known-answer test failed, the whole report is marked not valid. Otherwise the overall flag is the worst section flag, in the order fail, incomplete, warn, pass. `incomplete` means that nothing failed but at least one section was not run. A section that was not run is never a pass.
+- **Not applicable.** A study that only compares forecasts has no traded returns. Its settings say `study = "forecast"`, and walk-forward, cross-validation, deflated Sharpe ratio, PBO and bootstrap are then `not_applicable`. Nothing is computed for them, and each is listed with its reason. This status is not a pass: the overall flag covers only the assessed sections, and the report says in a sentence which ones were not assessed. Such a study is judged by the forecast tests, calibration, baselines and known-answer tests. The report refuses a forecast study that supplies returns or whose run recorded a returns hash. Calibration is `not_applicable` for a study of returns without forecasts, and for probabilities. The lists are part of the thresholds version.
 - **Return tests.** The p-value of a return series is `1 - PSR(0)` with the moments used for the deflated Sharpe ratio.
 - **Several baselines.** Passing needs significance against every baseline, so the p-values are not corrected for the number of baselines.
 - **Registration.** For a registered run the report lists the hypotheses, the evaluation passes, and any difference in alpha or correction method. The trial counts come from the ledger.
-- **Known limits.** Costs are linear: market impact, funding and borrowing are not modelled. PBO covers only the trials that are supplied, so the report prints that number next to the ledger's count. The 5% quantile over few CPCV paths is close to their minimum. A study without traded returns cannot run the return-based sections, so its overall flag is `incomplete` at best.
+- **Known limits.** Costs are linear: market impact, funding and borrowing are not modelled. PBO covers only the trials that are supplied, so the report prints that number next to the ledger's count. The 5% quantile over few CPCV paths is close to their minimum. With a 5% test, about one calibrated forecast in 17 gets a calibration fail by chance, and about one in nine gets less than a pass.
 
 ## Known-answer tests
 
@@ -163,7 +196,7 @@ Each estimator runs first on synthetic data where the true answer is known: an A
 
 ### Validation harness
 
-The suite in `runs.validation_checks` draws independent normal returns with a known per-observation Sharpe ratio (zero, or a planted edge), runs a method the way the validation report does, and compares a rate with its known value. It runs in the gate and in CI on every push, within a budget of two minutes. These numbers are test evidence about the code, not research results.
+The suite in `runs.validation_checks` draws independent normal returns with a known per-observation Sharpe ratio (zero, or a planted edge), runs a method the way the validation report does, and compares a rate with its known value. The calibration check draws variance forecasts instead. It runs in the gate and in CI on every push, within a budget of two minutes. These numbers are test evidence about the code, not research results.
 
 | Check | Setup | Known value | Accepted | Observed (seed 2026) |
 |---|---|---|---|---|
@@ -180,13 +213,20 @@ The suite in `runs.validation_checks` draws independent normal returns with a kn
 | | the same sets with Holm | one given edge found with power above 80% | at least 83.9% | 99.9% |
 | Bootstrap | 1000 zero-edge series of 250 returns, 500 resamples | coverage 95%, shortfall up to 2 points | 90.2% to 97.1% | 92.9% |
 | | 1000 with Sharpe ratio 0.25 | lower bound above 0 with power above 80% | at least 83.9% | 98.4% |
+| Calibration, horizon 1 | 1000 calibrated series of 1000 forecasts | rejected in 5%, excess up to 1.5 points | 2.9% to 9.2% | weighted 6.2%, plain 5.2% |
+| | 1000 shifted by 40% of the mean | power above 80% | at least 83.9% | 100%, 100% |
+| | 1000 too flat, 40% of the variation | power above 80% | at least 83.9% | 100%, 95.9% |
+| Calibration, horizon 5 | 1000 calibrated series of 1000 forecasts | rejected in 5%, excess up to 1.5 points | 2.9% to 9.2% | weighted 6.3%, plain 5.9% |
+| | 1000 shifted by 40% of the mean | power above 80% | at least 83.9% | 100%, 100% |
+| | 1000 too flat, 40% of the variation | power above 80% | at least 83.9% | 100%, 97.3% |
 
 - **Replications and seed.** One fixed seed starts every random stream; each replication is a new, independent draw.
 - **Tolerance for rates.** The count of hits is binomial, so a two-sided check accepts the central 99.9% of the binomial distribution at the known rate. A correct method would fail one such check for about 1 seed in 1000, and a fixed seed makes the outcome repeatable. One-sided checks are stricter: the data must reject, at the 0.1% level, that the rate is on the wrong side of the bound. A passed power check therefore supports a power above 80%.
 - **Tolerance for means.** PBO and the false discovery share are not yes or no outcomes, so their mean must lie within 3.29 observed standard errors of the known value.
 - **Known values.** For `m` independent tests the chance of any false alarm is `1 - 0.95^m` without correction and `1 - (1 - 0.05 / m)^m` with Holm. With 5 planted edges among 20 tests, Benjamini-Hochberg has a false discovery share of `0.05 * 15 / 20`. With an even number of trials without edge, the out-of-sample rank of the in-sample winner is uniform, so the expected PBO is one half.
-- **Other seeds.** Seeds 1 and 2 passed every check as well. Over the three seeds the zero-edge DSR rate was 4.25% to 4.83%, the Holm rate 4.7% to 6.1%, the mean PBO 0.506 to 0.514, and the bootstrap coverage 91.3% to 93.2%.
+- **Other seeds.** Seeds 1 and 2 passed every check as well. Over the three seeds the zero-edge DSR rate was 4.25% to 4.83%, the Holm rate 4.7% to 6.1%, the mean PBO 0.506 to 0.514, the bootstrap coverage 91.3% to 93.2%, and the calibration false alarms 4.7% to 6.5%.
 - **Bootstrap coverage.** The 95% interval covers less than 95% on short series, so this check allows a coverage from 93% to 95% before the binomial range is added. The shortfall belongs to the method, not to the code: the simulated variance matches the exact formula of Politis and Romano. See the limits of the stationary bootstrap above.
+- **Calibration.** The two defects complement each other: a shifted forecast has the right slope, and one that is too flat has the right mean. The fast tests show that ignoring the overlap, testing the slope alone, never rejecting, or regressing on logs makes the check fail.
 - **Limits.** Returns are independent and normal here. The suite says nothing about dependent or heavy-tailed returns, where the documented limits of each method apply.
 
 HRV implementations are also checked against published reference values on public ECG RR data.
@@ -219,10 +259,13 @@ VaR is backtested with the Kupiec (1995) unconditional coverage test and the Chr
 - Harvey, D., Leybourne, S., and Newbold, P. (1997). Testing the equality of prediction mean squared errors. *International Journal of Forecasting*, 13(2), 281-291.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65-70.
 - Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*, 3(2), 73-84.
+- Lazarus, E., Lewis, D. J., Stock, J. H., and Watson, M. W. (2018). HAR inference: recommendations for practice. *Journal of Business and Economic Statistics*, 36(4), 541-559.
 - Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
 - McNeil, A. J., Frey, R., and Embrechts, P. (2015). *Quantitative Risk Management* (rev. ed.). Princeton University Press.
+- Mincer, J., and Zarnowitz, V. (1969). The evaluation of economic forecasts. In J. Mincer (ed.), *Economic Forecasts and Expectations*, 3-46. National Bureau of Economic Research.
 - Newey, W. K., and West, K. D. (1987). A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix. *Econometrica*, 55(3), 703-708.
 - Patton, A. J. (2011). Volatility forecast comparison using imperfect volatility proxies. *Journal of Econometrics*, 160(1), 246-256.
+- Patton, A. J., and Sheppard, K. (2009). Evaluating volatility and correlation forecasts. In *Handbook of Financial Time Series*. Springer.
 - Patton, A., Politis, D. N., and White, H. (2009). Correction to "Automatic block-length selection for the dependent bootstrap". *Econometric Reviews*, 28(4), 372-375.
 - Peng, C.-K., et al. (1994). Mosaic organization of DNA nucleotides. *Physical Review E*, 49(2), 1685-1689.
 - Politis, D. N., and Romano, J. P. (1994). The stationary bootstrap. *Journal of the American Statistical Association*, 89(428), 1303-1313.

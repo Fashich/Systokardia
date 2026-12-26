@@ -89,9 +89,9 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.min_length` (P1-15) gives the minimum track record length for observed moments and the minimum backtest length for a number of trials and a target Sharpe ratio. It reuses the moments and the expected maximum of `validation.dsr`.
 
-`validation.baselines` (P1-16) holds the baseline variance forecasters behind one interface: `fit` on training data, then `one_step` forecasts that use only earlier observations. `out_of_sample` runs a forecaster over walk-forward splits. `validation.garch` estimates the GARCH models with SciPy, and `validation.forecast_comparison` has the losses and the Diebold-Mariano test.
+`validation.baselines` (P1-16) holds the baseline variance forecasters behind one interface: `fit` on training data, then `one_step` forecasts that use only earlier observations. `out_of_sample` runs a forecaster over walk-forward splits. `validation.garch` estimates the GARCH models with SciPy, and `validation.forecast_comparison` has the losses and the Diebold-Mariano test. `validation.calibration` (P1-43) has the Mincer-Zarnowitz calibration test.
 
-`validation.report` (P1-17) builds the validation report of a recorded trial: the eight sections below, each with a flag, the rule and thresholds behind it, and the raw numbers.
+`validation.report` (P1-17) builds the validation report of a recorded trial: the nine sections below, each with a flag, the rule and thresholds behind it, and the raw numbers.
 
 | Section key | Input | Headline numbers |
 |---|---|---|
@@ -102,9 +102,11 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 | `bootstrap` | returns of the run | `sharpe`, bounds in `table` |
 | `multiple_testing` | named tests on returns or forecast losses | `p_value`, `adjusted_p_value` |
 | `baselines` | losses or returns of the candidate and each baseline | `n_beaten`, `n_beaten_significantly` |
+| `calibration` | realized values and point forecasts, with their kind | `p_value`, `intercept`, `slope` and their standard errors |
 | `known_answers` | ids of `known_answer` runs with a `passed` metric | `n_checks`, `n_failed` |
 
-- **Schema.** `ValidationReport` is versioned canonical JSON and is what the API will serve. Top level: `validity`, `overall`, `run`, `config` and its hash, `thresholds_version` and `thresholds_hash`, `trials`, `registration`, `returns_hash` and `sections`. A section has `key`, `title`, `status` (`pass`, `warn`, `fail`, `not_run`), `reason` (only when not run), `rule`, `thresholds`, `numbers` and `table`.
+- **Schema.** `ValidationReport` is versioned canonical JSON and is what the API will serve. Top level: `validity`, `overall`, `scope_note`, `run`, `config` and its hash, `thresholds_version` and `thresholds_hash`, `trials`, `registration`, `returns_hash` and `sections`. A section has `key`, `title`, `status` (`pass`, `warn`, `fail`, `not_run`, `not_applicable`), `reason` (only for the last two), `rule`, `thresholds`, `numbers` and `table`.
+- **Study type.** `ReportSettings.study` is `returns` or `forecast`. A forecast study may not supply returns, and its return sections are `not_applicable`. The schema refuses a report whose `not_applicable` sections do not follow from the study type and the thresholds, or whose `scope_note` leaves one out.
 - **Costs.** Callers pass gross returns with turnover (`validation.costs.TradedReturns`) and a `CostModel`, which has no defaults. The report computes the net returns itself. If the run recorded a `returns_hash` or `statistic`, it must match the net returns.
 - **Thresholds.** `validation.thresholds` holds the published versions. A version never changes, and a test pins the hash of each one.
 - **Storage.** `record_report` appends a run of kind `report`, which never counts as a trial, and writes `results/<run id>.json`, whose SHA-256 is the ledger's result hash. `systokardia report show` checks that hash before it prints. Reports have no registered runner yet, so `ledger verify` calls them not re-executable.
