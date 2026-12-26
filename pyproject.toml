@@ -96,6 +96,7 @@ minversion = "8.0"
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 filterwarnings = ["error"]
+markers = ["slow: known-answer suite, one to two minutes; the gate and CI run it on every push"]
 
 [tool.coverage.run]
 source = ["systokardia"]
