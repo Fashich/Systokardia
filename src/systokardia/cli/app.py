@@ -69,6 +69,7 @@ from systokardia.ledger import (
 )
 from systokardia.publish import LocalIdentity, export_static, verify_bundle
 from systokardia.runs import verify_run
+from systokardia.validation import load_report, render_report
 
 #: Where the CLI kept the ledger before it moved into the data home (ADR 0007).
 LEGACY_LEDGER = Path(".systokardia") / "ledger.sqlite3"
@@ -88,6 +89,8 @@ hypothesis_app = typer.Typer(
 app.add_typer(ledger_app, name="ledger")
 app.add_typer(data_app, name="data")
 app.add_typer(hypothesis_app, name="hypothesis")
+report_app = typer.Typer(help="Read recorded validation reports.", no_args_is_help=True)
+app.add_typer(report_app, name="report")
 
 LedgerPath = Annotated[
     Path | None,
@@ -406,6 +409,24 @@ def ledger_copy(
 
 def _registration_json(registration: Registration) -> str:
     return json.dumps(registration.model_dump(mode="json"), indent=2)
+
+
+@report_app.command("show")
+@handle_errors
+def report_show(
+    run_id: Annotated[str, typer.Argument(help="Run id of the report, e.g. r-20261207-0001.")],
+    ledger: LedgerPath = None,
+    home: HomePath = None,
+    as_json: AsJson = False,
+) -> None:
+    """Show a validation report after checking its file against the ledger."""
+    ledger = _ledger_path(ledger, home)
+    with _open_existing(ledger) as handle:
+        report = load_report(handle, DataHome.resolve(home), run_id)
+    if as_json:
+        typer.echo(json.dumps(report.model_dump(mode="json"), indent=2))
+        return
+    typer.echo(render_report(report), nl=False)
 
 
 @hypothesis_app.command("register")
