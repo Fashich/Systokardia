@@ -98,12 +98,14 @@ class _Open:
     volume: float = 0.0
     dollar: float = 0.0
     theta: int = 0
+    pause: int = 0
 
 
 def reference(frame: pl.DataFrame, config: BarConfig) -> tuple[list[dict[str, Any]], Any]:
     """Trade-by-trade bars straight from the definitions. Returns bars and the partial bar."""
     bars: list[dict[str, Any]] = []
     bar = _Open()
+    last_time: int | None = None
     expected_ticks = expected_imbalance = 0.0
     if isinstance(config, TickImbalanceBarConfig):
         expected_ticks = config.initial_expected_ticks
@@ -129,6 +131,7 @@ def reference(frame: pl.DataFrame, config: BarConfig) -> tuple[list[dict[str, An
                 "trade_count": len(rows),
                 "first_agg_id": rows[0][3],
                 "last_agg_id": rows[-1][3],
+                "max_pause_us": bar.pause,
             }
         )
         bar = _Open()
@@ -150,6 +153,9 @@ def reference(frame: pl.DataFrame, config: BarConfig) -> tuple[list[dict[str, An
                 sign = last_sign
                 last_price = price
             bar.theta += sign
+        if last_time is not None:
+            bar.pause = max(bar.pause, time_us - last_time)
+        last_time = time_us
         bar.rows.append((time_us, price, qty, agg_id))
         bar.volume += qty
         bar.dollar += price * qty
@@ -275,6 +281,9 @@ def test_bar_invariants(frame: pl.DataFrame, config: BarConfig) -> None:
         assert after["start_us"] >= before["close_us"]
         assert after["first_agg_id"] > before["last_agg_id"]
         assert after["close_us"] >= before["close_us"]
+        # The longest pause fits in the interval and is at least the mean pause in it.
+        interval = after["close_us"] - before["close_us"]
+        assert after["max_pause_us"] <= interval <= after["max_pause_us"] * after["trade_count"]
     assert [row["bar_index"] for row in rows] == list(range(len(rows)))
     # Every closed bar reached its threshold.
     if isinstance(config, VolumeBarConfig):
@@ -336,6 +345,16 @@ def test_dollar_bars_known_answer() -> None:
     ]
     assert report.partial is not None
     assert report.partial.dollar_volume == 200.0
+
+
+def test_the_longest_pause_counts_the_one_across_the_bar_boundary() -> None:
+    # Two trades per bar. Pauses: 3 | 10 1 | 2 6 | and 50 before the trade left over.
+    times = [T0 + t for t in (0, 3, 13, 14, 16, 22, 72)]
+    frame = trades(times, [1.0] * 7, [1.0] * 7)
+    for pieces in ([frame], split(frame, [1, 2, 3, 5])):
+        bars, report = build_bars(pieces, VolumeBarConfig(threshold=2.0))
+        assert bars["max_pause_us"].to_list() == [3, 10, 6]
+        assert report.partial is not None
 
 
 def test_time_bars_use_utc_clock_boundaries_and_report_gaps() -> None:
