@@ -28,6 +28,8 @@ from systokardia.validation import (
     THRESHOLD_VERSIONS,
     BootstrapConfig,
     BootstrapInterval,
+    CalibrationInput,
+    CalibrationResult,
     CostModel,
     CpcvConfig,
     CrossValidationInput,
@@ -48,6 +50,7 @@ from systokardia.validation import (
     cpcv_report,
     deflated_sharpe_for_run,
     load_report,
+    mincer_zarnowitz,
     pbo,
     record_report,
     render_report,
@@ -128,9 +131,11 @@ def one(ledger: Ledger, inputs: ReportInputs, **changes: Any) -> ValidationRepor
 def strong_inputs(ledger: Ledger) -> ReportInputs:
     """Inputs with a large planted edge in every section."""
     good = noise("good") + 0.02
+    # Long enough for a bootstrap pass.
+    long = noise("long", 600) + 0.02
     trials = [noise(f"trial{i}") for i in range(3)]
     return ReportInputs(
-        returns=traded(good),
+        returns=traded(long),
         walk_forward=WalkForwardInput(traded(good), FOLDS),
         cross_validation=CrossValidationInput(PATHS, [traded(good)] * 3, traded(good)),
         trials=[traded(good), *(traded(x) for x in trials)],
@@ -138,6 +143,35 @@ def strong_inputs(ledger: Ledger) -> ReportInputs:
         baselines=ReturnBaselines(traded(good), {"flat": traded(trials[1])}),
         known_answer_runs=[add_check(ledger)],
     )
+
+
+FORECAST_ONLY = ("walk_forward", "cross_validation", "deflated_sharpe", "pbo", "bootstrap")
+
+
+def variance_series(name: str, n: int = 600) -> tuple[Array, Array]:
+    """Synthetic realized variances and calibrated forecasts, with mean ratio exactly one."""
+    rng = RunRng(11).generator(f"variance-{name}")
+    forecast = 1e-4 * np.exp(0.5 * rng.standard_normal(n))
+    ratio = rng.standard_normal(n) ** 2
+    return forecast * ratio / ratio.mean(), forecast
+
+
+def forecast_inputs(ledger: Ledger, **changes: Any) -> ReportInputs:
+    """A study that only compares forecasts: a calibrated candidate against a poor baseline."""
+    realized, forecast = variance_series("good")
+    loss = np.log(forecast) + realized / forecast
+    poor = np.log(3 * forecast) + realized / (3 * forecast)
+    inputs = ReportInputs(
+        tests={"main": ForecastTest(loss, poor)},
+        baselines=ForecastBaselines(loss, {"too-high": poor}),
+        calibration=CalibrationInput(realized, forecast, "variance"),
+        known_answer_runs=[add_check(ledger)],
+    )
+    return replace(inputs, **changes)
+
+
+def forecast_report(ledger: Ledger, inputs: ReportInputs, **changes: Any) -> ValidationReport:
+    return one(ledger, inputs, **({"study": "forecast", "costs": None} | changes))
 
 
 # Costs ----------------------------------------------------------------------------------------
@@ -209,7 +243,7 @@ def test_returns_without_costs_are_refused(ledger: Ledger) -> None:
 
 
 #: Changing a published version is not allowed: add a new version and its digest instead.
-PINNED = {1: "db3ff5d8e7abdb3cd4a2a917017e8e128810b79de084c9dd4c27a55d774c9ae1"}
+PINNED = {1: "3a81e49236f0b0b982931b60ab60532bb4d71c0b8c8697bac272bc9bf512dc5d"}
 
 
 def test_published_thresholds_never_change() -> None:
@@ -338,9 +372,31 @@ def test_bootstrap_flags(
         return result.model_copy(update={"lower": lower})
 
     monkeypatch.setattr(report_module, "stationary_bootstrap", fixed)
-    section = one(ledger, ReportInputs(returns=traded(noise("a")))).section("bootstrap")
-    assert section.status == status
-    assert [row["lower"] for row in section.table] == [lower95, lower90]
+    # The same bounds on a short sample give at best a warning.
+    for n, expected in ((500, status), (499, "warn" if status == "pass" else status)):
+        inputs = ReportInputs(returns=traded(noise("a", n)))
+        section = one(ledger, inputs).section("bootstrap")
+        assert section.status == expected
+        assert section.numbers["short_sample"] is (n < 500)
+        assert section.thresholds["bootstrap_pass_min_observations"] == 500
+        assert [row["lower"] for row in section.table] == [lower95, lower90]
+
+
+@pytest.mark.parametrize(
+    ("n", "coverage", "at"),
+    [(24, None, None), (25, 0.896, 25), (249, 0.926, 100), (250, 0.937, 250), (5000, 0.948, 1000)],
+)
+def test_bootstrap_states_its_measured_coverage(
+    ledger: Ledger, n: int, coverage: float | None, at: int | None
+) -> None:
+    report = one(ledger, ReportInputs(returns=traded(noise("a", n))))
+    numbers = report.section("bootstrap").numbers
+    assert (numbers["empirical_coverage_95"], numbers["coverage_measured_at_n"]) == (coverage, at)
+    if coverage is not None:
+        assert f"empirical_coverage_95: {coverage}" in render_report(report)
+    # The measurement used the default block length, so it says nothing about another one.
+    other = one(ledger, ReportInputs(returns=traded(noise("a", n))), bootstrap_mean_block_length=3)
+    assert other.section("bootstrap").numbers["empirical_coverage_95"] is None
 
 
 def test_bootstrap_matches_the_method(ledger: Ledger) -> None:
@@ -460,15 +516,17 @@ def test_methods_without_a_value_are_not_run(ledger: Ledger) -> None:
 
 def test_an_empty_report_is_incomplete_and_never_a_pass(ledger: Ledger) -> None:
     report = one(ledger, ReportInputs())
-    assert len(report.sections) == 8
-    assert all(s.status == "not_run" and s.reason for s in report.sections)
+    assert len(report.sections) == 9
+    assert all(s.reason for s in report.sections)
+    assert [s.key for s in report.sections if s.status != "not_run"] == ["calibration"]
     assert (report.validity, report.overall) == ("not_established", "incomplete")
     assert "Validity not established" in render_report(report)
 
 
 def test_a_planted_edge_passes_every_section(ledger: Ledger) -> None:
     report = one(ledger, strong_inputs(ledger))
-    assert {s.key: s.status for s in report.sections if s.status != "pass"} == {}
+    others = {s.key: s.status for s in report.sections if s.status != "pass"}
+    assert others == {"calibration": "not_applicable"}
     assert (report.validity, report.overall) == ("valid", "pass")
 
 
@@ -527,7 +585,8 @@ def test_a_report_cannot_state_flags_that_do_not_follow(ledger: Ledger) -> None:
     for change, message in (
         ({"overall": "pass"}, "must follow"),
         ({"thresholds_hash": "0" * 64}, "do not match the config"),
-        ({"sections": data["sections"][1:]}, "all eight sections"),
+        ({"sections": data["sections"][1:]}, "all nine sections"),
+        ({"scope_note": None}, "scope note"),
     ):
         with pytest.raises(ValidationError, match=message):
             ValidationReport.model_validate(data | change)
@@ -540,9 +599,10 @@ def test_every_number_is_rendered_next_to_its_flag(ledger: Ledger) -> None:
     report = one(ledger, strong_inputs(ledger))
     text = render_report(report)
     blocks = text.split("\n\n")
-    assert len(blocks) == 9
+    assert len(blocks) == 10
     for section, block in zip(report.sections, blocks[1:], strict=True):
-        assert f"{section.title}: PASS" in block.splitlines()[0]
+        flag = "NOT APPLICABLE" if section.key == "calibration" else "PASS"
+        assert f"{section.title}: {flag}" in block.splitlines()[0]
         assert all(f"   {name}: " in block for name in section.numbers)
         assert block.count("\n   - ") == len(section.table)
     assert "fee 5 bps plus slippage 5 bps of traded notional; source: test values" in blocks[0]
@@ -584,6 +644,161 @@ def test_inputs_that_do_not_fit_are_refused(ledger: Ledger) -> None:
     for change in ({"correction_method": None}, {"evaluated_test": "absent"}):
         with pytest.raises(ConfigError, match="evaluated_test"):
             one(ledger, tests, **change)
+
+
+# Studies that only compare forecasts --------------------------------------------------------
+
+
+def test_a_forecast_study_can_pass_on_the_sections_that_apply(ledger: Ledger) -> None:
+    report = forecast_report(ledger, forecast_inputs(ledger))
+    statuses = {s.key: s.status for s in report.sections}
+    assert {k for k, s in statuses.items() if s == "not_applicable"} == set(FORECAST_ONLY)
+    assert {s for k, s in statuses.items() if k not in FORECAST_ONLY} == {"pass"}
+    assert (report.validity, report.overall) == ("valid", "pass")
+    assert report.returns_hash is None
+    for key in FORECAST_ONLY:
+        section = report.section(key)  # type: ignore[arg-type]
+        assert "no traded returns" in (section.reason or "")
+        assert (section.numbers, section.table) == ({}, ())
+    note = report.scope_note or ""
+    assert note.startswith("The return sections were not assessed (Walk-forward, Purged k-fold")
+    assert "Not applicable is not a pass" in note
+    text = render_report(report)
+    assert f"scope: {note}" in text
+    assert text.count(": NOT APPLICABLE") == 5
+    assert ValidationReport.model_validate_json(report.canonical_json()) == report
+
+
+def test_sections_that_do_not_apply_are_never_a_pass(ledger: Ledger) -> None:
+    # Nothing was given: the five sections do not apply and the rest was not run.
+    empty = forecast_report(ledger, ReportInputs())
+    assert (empty.validity, empty.overall) == ("not_established", "incomplete")
+    assert empty.section("calibration").status == "not_run"
+    # A poor section still decides the overall flag.
+    realized, forecast = variance_series("good")
+    bad = CalibrationInput(realized, 2 * forecast, "variance")
+    report = forecast_report(ledger, forecast_inputs(ledger, calibration=bad))
+    assert (report.section("calibration").status, report.overall) == ("fail", "fail")
+    # A failed known-answer test still makes everything invalid.
+    broken = forecast_inputs(ledger, known_answer_runs=[add_check(ledger, passed=False)])
+    text = render_report(forecast_report(ledger, broken))
+    assert "REPORT NOT VALID" in text
+    assert "NOT APPLICABLE (not valid)" not in text
+
+
+def test_a_forecast_study_cannot_hide_returns(ledger: Ledger) -> None:
+    series = traded(noise("a"))
+    cases: dict[str, ReportInputs] = {
+        "returns": ReportInputs(returns=series),
+        "walk_forward": ReportInputs(walk_forward=WalkForwardInput(series, FOLDS)),
+        "cross_validation": ReportInputs(
+            cross_validation=CrossValidationInput(PATHS, [series] * 3)
+        ),
+        "trials": ReportInputs(trials=[series, series]),
+        "tests": ReportInputs(tests={"main": ReturnTest(series)}),
+        "baselines": ReportInputs(baselines=ReturnBaselines(series, {"b": series})),
+    }
+    for name, inputs in cases.items():
+        with pytest.raises(ConfigError, match=f"but {name} use them"):
+            forecast_report(ledger, inputs, costs=COSTS)
+    run = add_trial(ledger, 7, returns_hash="a" * 64)
+    settings = SETTINGS.model_copy(update={"study": "forecast"})
+    with pytest.raises(DataError, match="recorded a returns hash"):
+        validation_report(ledger, run.run_id, ReportInputs(), settings)
+
+
+def test_not_applicable_must_follow_from_the_study(ledger: Ledger) -> None:
+    data = one(ledger, strong_inputs(ledger)).model_dump()
+    skipped = {
+        "status": "not_applicable",
+        "reason": "the study only compares forecasts and has no traded returns",
+        "numbers": {},
+        "table": (),
+    }
+    sections = [s | skipped if s["key"] == "pbo" else s for s in data["sections"]]
+    with pytest.raises(ValidationError, match="must follow from the study"):
+        ValidationReport.model_validate(data | {"sections": sections})
+    with pytest.raises(ValidationError, match="has no numbers"):
+        Section.model_validate(data["sections"][3] | {"status": "not_applicable", "reason": "r"})
+    # The other way round: a forecast study cannot state a flag for a return section.
+    study = forecast_report(ledger, forecast_inputs(ledger)).model_dump()
+    sections = [data["sections"][0], *study["sections"][1:]]
+    with pytest.raises(ValidationError, match="must follow from the study"):
+        ValidationReport.model_validate(study | {"sections": sections})
+
+
+# Calibration ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("p", "status"), [(0.10, "pass"), (0.0999, "warn"), (0.05, "warn"), (0.0499, "fail")]
+)
+def test_calibration_flags(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch, p: float, status: str
+) -> None:
+    def fixed(*args: Any, weighting: Any) -> Any:
+        result = mincer_zarnowitz(*args, weighting=weighting)
+        # The plain regression is shown, and does not decide for a variance.
+        value = p if weighting == "weighted" else 0.5
+        return result.model_copy(update={"p_value": value})
+
+    monkeypatch.setattr(report_module, "mincer_zarnowitz", fixed)
+    section = forecast_report(ledger, forecast_inputs(ledger)).section("calibration")
+    assert (section.status, section.numbers["p_value"]) == (status, p)
+    assert section.thresholds == {"calibration_pass_p": 0.10, "calibration_warn_p": 0.05}
+
+
+def test_calibration_shows_every_raw_number(ledger: Ledger) -> None:
+    inputs = forecast_inputs(ledger)
+    report = forecast_report(ledger, inputs)
+    section = report.section("calibration")
+    assert [(r["regression"], r["decides"]) for r in section.table] == [
+        ("weighted", True),
+        ("level", False),
+    ]
+    assert inputs.calibration is not None
+    for row in section.table:
+        direct = mincer_zarnowitz(
+            inputs.calibration.realized,
+            inputs.calibration.forecast,
+            report.config.calibration,
+            weighting="weighted" if row["regression"] == "weighted" else "level",
+        )
+        assert isinstance(direct, CalibrationResult)
+        for name in ("intercept", "se_intercept", "slope", "se_slope", "wald", "p_value"):
+            assert row[name] == getattr(direct, name)
+    text = render_report(report)
+    for name in ("intercept", "slope", "se_intercept", "se_slope", "p_value"):
+        assert f"\n   {name}: " in text
+
+
+def test_calibration_of_values_and_probabilities(ledger: Ledger) -> None:
+    realized, forecast = variance_series("good")
+    value = forecast_inputs(ledger, calibration=CalibrationInput(realized, forecast, "value"))
+    section = forecast_report(ledger, value).section("calibration")
+    assert [r["regression"] for r in section.table] == ["level"]
+    given = CalibrationInput((realized > forecast) * 1.0, np.full(600, 0.3), "probability")
+    report = forecast_report(ledger, forecast_inputs(ledger, calibration=given))
+    section = report.section("calibration")
+    assert section.status == "not_applicable"
+    assert "forecast is a probability" in (section.reason or "")
+    assert report.overall == "pass"
+    assert "Not assessed (Forecast calibration): the test is for point" in (report.scope_note or "")
+
+
+def test_calibration_without_a_value_or_forecasts(ledger: Ledger) -> None:
+    realized, _ = variance_series("good")
+    flat = CalibrationInput(realized, np.full(600, 1e-4), "variance")
+    report = forecast_report(ledger, forecast_inputs(ledger, calibration=flat))
+    assert "constant" in (report.section("calibration").reason or "")
+    assert report.overall == "incomplete"
+    # In a study of returns, giving forecast losses means that calibration does apply.
+    loss = np.abs(noise("loss"))
+    for inputs in (
+        ReportInputs(baselines=ForecastBaselines(loss, {"b": loss + 0.01})),
+        ReportInputs(tests={"main": ForecastTest(loss, loss + np.abs(noise("x")))}),
+    ):
+        assert one(ledger, inputs).section("calibration").status == "not_run"
 
 
 # Ledger ---------------------------------------------------------------------------------------

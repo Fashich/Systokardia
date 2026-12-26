@@ -1,4 +1,4 @@
-"""The validation report (FR-V9): eight flagged sections with the numbers behind each flag.
+"""The validation report (FR-V9): nine flagged sections with the numbers behind each flag.
 
 Rules the report keeps:
 
@@ -11,10 +11,15 @@ Rules the report keeps:
 - Every section lists its raw numbers. A flag is only a summary of them.
 - A section without input, or whose method could not compute a value, is ``not_run`` with the
   reason. It is never a pass.
+- A study that only compares forecasts (``study = "forecast"``) has no traded returns. Its
+  return-based sections are ``not_applicable``, an official status whose list belongs to the
+  thresholds version. Each one is shown with its reason, and nothing is computed for it. Such a
+  study cannot also give returns.
 - Known-answer results are read from the ledger, not supplied. If one failed, the report is
   ``invalid`` as a whole and so is its overall flag.
-- Otherwise the overall flag is the worst one of the sections: ``fail``, then ``incomplete``
-  (something was not run), then ``warn``, then ``pass``.
+- Otherwise the overall flag is the worst one of the assessed sections: ``fail``, then
+  ``incomplete`` (something was not run), then ``warn``, then ``pass``. ``not_applicable`` is not a
+  pass: it is left out, and ``scope_note`` says in words what was not assessed.
 
 Sharpe ratios are per observation.
 """
@@ -35,6 +40,7 @@ from systokardia.core.hashing import canonical_json, config_hash
 from systokardia.core.rng import RunRng
 from systokardia.ledger import Hypothesis, Ledger, Registration, RunRecord
 from systokardia.validation.bootstrap import BootstrapConfig, stationary_bootstrap
+from systokardia.validation.calibration import CalibrationConfig, mincer_zarnowitz
 from systokardia.validation.costs import CostModel, FloatArray, TradedReturns, returns_sha256
 from systokardia.validation.cpcv import CpcvConfig, CpcvReport
 from systokardia.validation.dsr import (
@@ -59,7 +65,8 @@ from systokardia.validation.thresholds import (
 from systokardia.validation.walk_forward import WalkForwardConfig, WalkForwardReport
 
 REPORT_VERSION: Literal[1] = 1
-SectionStatus = Literal["pass", "warn", "fail", "not_run"]
+SectionStatus = Literal["pass", "warn", "fail", "not_run", "not_applicable"]
+Study = Literal["returns", "forecast"]
 Overall = Literal["pass", "warn", "incomplete", "fail", "invalid"]
 Validity = Literal["valid", "invalid", "not_established"]
 Value = bool | int | FiniteFloat | str | None
@@ -71,6 +78,7 @@ SectionKey = Literal[
     "bootstrap",
     "multiple_testing",
     "baselines",
+    "calibration",
     "known_answers",
 ]
 TITLES: dict[SectionKey, str] = {
@@ -81,6 +89,7 @@ TITLES: dict[SectionKey, str] = {
     "bootstrap": "Stationary bootstrap",
     "multiple_testing": "Multiple-testing correction",
     "baselines": "Baseline comparison",
+    "calibration": "Forecast calibration",
     "known_answers": "Known-answer tests",
 }
 
@@ -137,9 +146,24 @@ class ReturnBaselines:
     baselines: Mapping[str, TradedReturns]
 
 
+@dataclass(frozen=True, eq=False)
+class CalibrationInput:
+    """Realized values and the candidate's out-of-sample forecasts of them, in time order.
+
+    ``kind`` says what is forecast: a ``variance`` (the weighted regression decides the flag), any
+    other ``value`` (the plain regression decides), or a ``probability``, for which the test does
+    not apply.
+    """
+
+    realized: npt.ArrayLike
+    forecast: npt.ArrayLike
+    kind: Literal["variance", "value", "probability"]
+
+
 @dataclass(frozen=True)
 class ReportInputs:
-    """What the sections are computed from. A section whose input is missing is ``not_run``.
+    """What the sections are computed from. A section whose input is missing is ``not_run``,
+    unless it does not apply to the study.
 
     ``returns`` is the evaluated run's series, used for the deflated Sharpe ratio and the
     bootstrap. ``trials`` holds every trial of the search, for the PBO.
@@ -151,6 +175,7 @@ class ReportInputs:
     trials: Sequence[TradedReturns] = ()
     tests: Mapping[str, ReturnTest | ForecastTest] = field(default_factory=dict)
     baselines: ForecastBaselines | ReturnBaselines | None = None
+    calibration: CalibrationInput | None = None
     known_answer_runs: Sequence[str] = ()
 
 
@@ -161,9 +186,11 @@ class ReportSettings(Config):
     """Caller settings. ``costs`` is required as soon as any section uses returns.
 
     ``evaluated_test`` names the test that decides the multiple-testing flag; the correction
-    itself always covers every test given.
+    itself always covers every test given. ``study`` is ``forecast`` for a study that only compares
+    forecasts and has no traded returns.
     """
 
+    study: Study = "returns"
     seed: Annotated[int, Field(ge=0)]
     costs: CostModel | None = None
     dsr: DsrConfig = DsrConfig()
@@ -173,6 +200,7 @@ class ReportSettings(Config):
     correction_method: Literal["holm", "benjamini-hochberg"] | None = None
     evaluated_test: str | None = None
     diebold_mariano: DieboldMarianoConfig = DieboldMarianoConfig()
+    calibration: CalibrationConfig = CalibrationConfig()
 
 
 class ReportConfig(ReportSettings):
@@ -205,7 +233,7 @@ class Section(_Model):
     """One section: its flag, the rule and thresholds behind it, and the raw numbers.
 
     ``table`` holds one row per fold, path, test, baseline or check. ``reason`` is set exactly
-    when the section was not run.
+    when the section was not run or does not apply.
     """
 
     key: SectionKey
@@ -219,8 +247,12 @@ class Section(_Model):
 
     @model_validator(mode="after")
     def _reason_when_not_run(self) -> Section:
-        if (self.status == "not_run") != (self.reason is not None):
-            raise ValueError("a reason is given exactly when a section was not run")
+        if (self.status in ("not_run", "not_applicable")) != (self.reason is not None):
+            raise ValueError(
+                "a reason is given exactly when a section was not run or not applicable"
+            )
+        if self.status == "not_applicable" and (self.numbers or self.table):
+            raise ValueError("a section that does not apply has no numbers")
         return self
 
 
@@ -260,11 +292,15 @@ class RegistrationSummary(_Model):
 
 
 class ValidationReport(_Model):
-    """The versioned validation report. ``sections`` always has all eight, in a fixed order."""
+    """The versioned validation report. ``sections`` always has all nine, in a fixed order.
+
+    ``scope_note`` says in words which sections were not assessed because they do not apply.
+    """
 
     version: Literal[1] = REPORT_VERSION
     validity: Validity
     overall: Overall
+    scope_note: str | None
     run: EvaluatedRun
     config: ReportConfig
     config_hash: str
@@ -278,9 +314,12 @@ class ValidationReport(_Model):
     @model_validator(mode="after")
     def _consistent(self) -> ValidationReport:
         if tuple(s.key for s in self.sections) != tuple(TITLES):
-            raise ValueError("a report has all eight sections in order")
+            raise ValueError("a report has all nine sections in order")
         if (self.validity, self.overall) != _verdict(self.sections):
             raise ValueError("validity and overall flag must follow from the sections")
+        _check_applicability(self.sections, self.config)
+        if self.scope_note != _scope_note(self.sections):
+            raise ValueError("the scope note must name the sections that do not apply")
         if (self.thresholds_version, self.thresholds_hash, self.config_hash) != (
             self.config.thresholds.version,
             self.config.thresholds.digest(),
@@ -302,12 +341,17 @@ class ValidationReport(_Model):
         return config_hash(self)
 
 
+_NO_RETURNS = "the study only compares forecasts and has no traded returns"
+_NO_FORECAST = "the study is about traded returns and gives no forecast"
+_PROBABILITY = "the test is for point forecasts, and this forecast is a probability"
+
+
 def _verdict(sections: Sequence[Section]) -> tuple[Validity, Overall]:
     statuses = {s.key: s.status for s in sections}
     checks = statuses["known_answers"]
     if checks == "fail":
         return "invalid", "invalid"
-    found = set(statuses.values())
+    found = set(statuses.values()) - {"not_applicable"}
     overall: Overall = "pass"
     if "fail" in found:
         overall = "fail"
@@ -316,6 +360,39 @@ def _verdict(sections: Sequence[Section]) -> tuple[Validity, Overall]:
     elif "warn" in found:
         overall = "warn"
     return ("valid" if checks == "pass" else "not_established"), overall
+
+
+def _check_applicability(sections: Sequence[Section], config: ReportConfig) -> None:
+    """Refuse "not applicable" flags that the thresholds version does not provide for."""
+    limits = config.thresholds
+    found = {s.key for s in sections if s.status == "not_applicable"}
+    allowed = set(limits.not_applicable_probability_forecast)
+    required: set[str] = set()
+    if config.study == "forecast":
+        required = set(limits.not_applicable_forecast_study)
+    else:
+        allowed |= set(limits.not_applicable_return_study)
+    if not required <= found or not found <= allowed | required:
+        raise ValueError("the sections that do not apply must follow from the study and thresholds")
+
+
+def _scope_note(sections: Sequence[Section]) -> str | None:
+    """The sentence that says what was not assessed, or None if every section applies."""
+    reasons: dict[str, list[str]] = {}
+    for s in sections:
+        if s.status == "not_applicable" and s.reason is not None:
+            reasons.setdefault(s.reason, []).append(s.title)
+    if not reasons:
+        return None
+    parts = [
+        ("The return sections were not assessed" if reason == _NO_RETURNS else "Not assessed")
+        + f" ({', '.join(titles)}): {reason}."
+        for reason, titles in reasons.items()
+    ]
+    parts.append(
+        "Not applicable is not a pass; the overall flag covers only the assessed sections."
+    )
+    return " ".join(parts)
 
 
 # Sections -------------------------------------------------------------------------------------
@@ -354,6 +431,16 @@ class _Builder:
             thresholds={name: float(getattr(self.limits, name)) for name in limits},
             numbers=numbers or {},
             table=tuple(table),
+        )
+
+    def not_applicable(self, section: Section, reason: str) -> Section:
+        """The same section with its rule and thresholds, but nothing computed."""
+        return self.section(
+            section.key,
+            section.rule,
+            tuple(section.thresholds),
+            "not_applicable",
+            reason=reason,
         )
 
     def walk_forward(self, given: WalkForwardInput | None) -> Section:
@@ -510,16 +597,18 @@ class _Builder:
         key: SectionKey = "bootstrap"
         rule = (
             "pass: lower bound of the net Sharpe ratio above zero at the pass confidence; warn: "
-            "only at the warn confidence; fail: neither"
+            "only at the warn confidence, or fewer than bootstrap_pass_min_observations "
+            "observations; fail: neither"
         )
-        limits = ("bootstrap_pass_confidence", "bootstrap_warn_confidence")
+        levels = ("bootstrap_pass_confidence", "bootstrap_warn_confidence")
+        limits = (*levels, "bootstrap_pass_min_observations")
         if returns is None:
             return self.section(key, rule, limits, "not_run", reason="no returns of the run")
         net = self.net(returns)
         numbers: dict[str, Value] = {}
         table: list[dict[str, Value]] = []
         flags: list[bool] = []
-        for name in limits:
+        for name in levels:
             settings = BootstrapConfig(
                 statistic="sharpe",
                 confidence=getattr(self.limits, name),
@@ -545,7 +634,22 @@ class _Builder:
                 "block_length_rule": interval.block_length_rule,
                 "seed": interval.seed,
             }
-        status: SectionStatus = "pass" if flags[0] else "warn" if flags[1] else "fail"
+        short = net.size < self.limits.bootstrap_pass_min_observations
+        measured = [
+            (n, share)
+            for n, share in self.limits.bootstrap_coverage_95
+            if n <= net.size and self.config.bootstrap_mean_block_length is None
+        ]
+        # The largest measured size not above the sample: longer samples cover a little more.
+        at, coverage = measured[-1] if measured else (None, None)
+        numbers |= {
+            "short_sample": short,
+            "empirical_coverage_95": coverage,
+            "coverage_measured_at_n": at,
+        }
+        status: SectionStatus = (
+            "fail" if not any(flags) else "pass" if flags[0] and not short else "warn"
+        )
         return self.section(key, rule, limits, status, numbers, table)
 
     def _p_value(self, test: ReturnTest | ForecastTest) -> float | NotComputable:
@@ -661,6 +765,64 @@ class _Builder:
         }
         return self.section(key, rule, limits, status, numbers, table)
 
+    def calibration(self, given: CalibrationInput | None, *, has_forecasts: bool) -> Section:
+        key: SectionKey = "calibration"
+        rule = (
+            "joint test of intercept 0 and slope 1; pass: p-value at or above calibration_pass_p; "
+            "warn: at or above calibration_warn_p; fail: below. On a short sample a high p-value "
+            "can also mean too little data to tell, so read the standard errors"
+        )
+        limits = ("calibration_pass_p", "calibration_warn_p")
+        if given is None:
+            if has_forecasts:
+                return self.section(key, rule, limits, "not_run", reason="no point forecasts given")
+            return self.section(key, rule, limits, "not_applicable", reason=_NO_FORECAST)
+        if given.kind == "probability":
+            return self.section(key, rule, limits, "not_applicable", reason=_PROBABILITY)
+        settings = self.config.calibration
+        decisive: Literal["level", "weighted"] = "weighted" if given.kind == "variance" else "level"
+        chosen = mincer_zarnowitz(given.realized, given.forecast, settings, weighting=decisive)
+        if isinstance(chosen, NotComputable):
+            return self.section(key, rule, limits, "not_run", reason=chosen.reason)
+        results = [chosen]
+        if decisive == "weighted":
+            plain = mincer_zarnowitz(given.realized, given.forecast, settings, weighting="level")
+            if not isinstance(plain, NotComputable):
+                results.append(plain)
+        table: list[dict[str, Value]] = [
+            {
+                "regression": r.weighting,
+                "decides": r is chosen,
+                "intercept": r.intercept,
+                "se_intercept": r.se_intercept,
+                "slope": r.slope,
+                "se_slope": r.se_slope,
+                "wald": r.wald,
+                "p_value": r.p_value,
+            }
+            for r in results
+        ]
+        numbers: dict[str, Value] = {
+            "p_value": chosen.p_value,
+            "intercept": chosen.intercept,
+            "se_intercept": chosen.se_intercept,
+            "slope": chosen.slope,
+            "se_slope": chosen.se_slope,
+            "regression": chosen.weighting,
+            "forecast_kind": given.kind,
+            "horizon": settings.horizon,
+            "lags": chosen.lags,
+            "n_observations": chosen.n_observations,
+        }
+        status: SectionStatus = (
+            "pass"
+            if chosen.p_value >= self.limits.calibration_pass_p
+            else "warn"
+            if chosen.p_value >= self.limits.calibration_warn_p
+            else "fail"
+        )
+        return self.section(key, rule, limits, status, numbers, table)
+
     def known_answers(self, run_ids: Sequence[str]) -> Section:
         key: SectionKey = "known_answers"
         rule = "pass: every check passed; fail: any check failed, which makes the report invalid"
@@ -691,6 +853,29 @@ class _Builder:
 def _sharpe(net: FloatArray) -> float | None:
     moments = return_moments(net)
     return moments.sharpe if isinstance(moments, ReturnMoments) else None
+
+
+def _refuse_returns(run: RunRecord, inputs: ReportInputs) -> None:
+    """A study that only compares forecasts must not have traded returns anywhere."""
+    given = {
+        "returns": inputs.returns is not None,
+        "walk_forward": inputs.walk_forward is not None,
+        "cross_validation": inputs.cross_validation is not None,
+        "trials": bool(inputs.trials),
+        "tests": any(isinstance(t, ReturnTest) for t in inputs.tests.values()),
+        "baselines": isinstance(inputs.baselines, ReturnBaselines),
+    }
+    names = [name for name, found in given.items() if found]
+    if names:
+        raise ConfigError(
+            f"a forecast study has no traded returns, but {', '.join(names)} use them; set study "
+            "to 'returns' so that the return sections are assessed"
+        )
+    if run.returns_hash is not None:
+        raise DataError(
+            f"run {run.run_id} recorded a returns hash, so it has returns to assess and is not a "
+            "forecast study"
+        )
 
 
 def _trials(ledger: Ledger, run: RunRecord) -> TrialSummary:
@@ -754,8 +939,8 @@ def validation_report(
         LedgerError: if a named run does not exist.
         DataError: if the run is not a trial, inputs do not fit together, or the net returns do
             not match the statistic or returns hash the run recorded.
-        ConfigError: if returns come without costs, tests without a correction, or the
-            thresholds version does not exist.
+        ConfigError: if returns come without costs or in a forecast study, tests without a
+            correction, or the thresholds version does not exist.
     """
     run = ledger.get(run_id)
     trials = _trials(ledger, run)
@@ -766,6 +951,13 @@ def validation_report(
         walk_forward=inputs.walk_forward.folds.config if inputs.walk_forward else None,
         cpcv=inputs.cross_validation.plan.config if inputs.cross_validation else None,
     )
+    if config.study == "forecast":
+        _refuse_returns(run, inputs)
+    has_forecasts = (
+        config.study == "forecast"
+        or isinstance(inputs.baselines, ForecastBaselines)
+        or any(isinstance(t, ForecastTest) for t in inputs.tests.values())
+    )
     builder = _Builder(ledger, run, config)
     net_hash = None if inputs.returns is None else returns_sha256(builder.net(inputs.returns))
     if net_hash is not None and run.returns_hash not in (None, net_hash):
@@ -773,7 +965,7 @@ def validation_report(
             f"run {run_id} recorded returns hash {run.returns_hash}, the net returns given here "
             f"have {net_hash}; the ledger must hold the hash of returns after the same costs"
         )
-    sections = (
+    sections: tuple[Section, ...] = (
         builder.walk_forward(inputs.walk_forward),
         builder.cross_validation(inputs.cross_validation),
         builder.deflated_sharpe(inputs.returns),
@@ -781,12 +973,19 @@ def validation_report(
         builder.bootstrap(inputs.returns),
         builder.multiple_testing(inputs.tests),
         builder.baselines(inputs.baselines),
+        builder.calibration(inputs.calibration, has_forecasts=has_forecasts),
         builder.known_answers(inputs.known_answer_runs),
     )
+    if config.study == "forecast":
+        without = config.thresholds.not_applicable_forecast_study
+        sections = tuple(
+            builder.not_applicable(s, _NO_RETURNS) if s.key in without else s for s in sections
+        )
     validity, overall = _verdict(sections)
     return ValidationReport(
         validity=validity,
         overall=overall,
+        scope_note=_scope_note(sections),
         run=EvaluatedRun(
             **{name: getattr(run, name) for name in EvaluatedRun.model_fields},
         ),

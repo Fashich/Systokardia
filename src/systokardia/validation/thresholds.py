@@ -5,8 +5,12 @@ value needs a new entry in :data:`THRESHOLD_VERSIONS`, and a report names the ve
 it used. A test pins the digest of every version.
 
 Sources: a PBO above 0.05 is the customary rejection level in Bailey, Borwein, Lopez de Prado and
-Zhu (2017); 0.95 and 0.05 are the usual 5% level. Every warn bound, and the walk-forward and
+Zhu (2017); 0.95 and 0.05 are the usual 5% level. The coverage of the bootstrap interval was
+measured with this project's code (docs/METHODOLOGY.md). Every warn bound, and the walk-forward and
 cross-validation rules, are choices of this project (owner decision, 2026-12-26).
+
+Version 1 was completed on the same day with the "not applicable" lists, the calibration bounds and
+the sample size for a bootstrap pass, before any case study was run or any report recorded.
 """
 
 from __future__ import annotations
@@ -43,6 +47,19 @@ class Thresholds(Config):
     bootstrap_warn_confidence: _Unit
     multiple_testing_alpha: _Unit
     baseline_alpha: _Unit
+    #: P-value of the joint calibration test at or above which the flag is pass or warn.
+    calibration_pass_p: _Unit
+    calibration_warn_p: _Unit
+    #: Below this many observations the bootstrap flag is never better than warn.
+    bootstrap_pass_min_observations: Annotated[int, Field(ge=1)]
+    #: Measured coverage of the 95% Sharpe ratio interval, as (observations, coverage).
+    bootstrap_coverage_95: tuple[tuple[int, _Unit], ...]
+    #: Sections that do not apply to a study that only compares forecasts.
+    not_applicable_forecast_study: tuple[str, ...]
+    #: Sections that do not apply to a study of traded returns that gives no forecast.
+    not_applicable_return_study: tuple[str, ...]
+    #: Sections that do not apply when the forecast is a probability.
+    not_applicable_probability_forecast: tuple[str, ...]
 
 
 THRESHOLD_VERSIONS: Mapping[int, Thresholds] = MappingProxyType(
@@ -61,6 +78,26 @@ THRESHOLD_VERSIONS: Mapping[int, Thresholds] = MappingProxyType(
             bootstrap_warn_confidence=0.90,
             multiple_testing_alpha=0.05,
             baseline_alpha=0.05,
+            calibration_pass_p=0.10,
+            calibration_warn_p=0.05,
+            bootstrap_pass_min_observations=500,
+            bootstrap_coverage_95=(
+                (25, 0.896),
+                (50, 0.916),
+                (100, 0.926),
+                (250, 0.937),
+                (500, 0.943),
+                (1000, 0.948),
+            ),
+            not_applicable_forecast_study=(
+                "walk_forward",
+                "cross_validation",
+                "deflated_sharpe",
+                "pbo",
+                "bootstrap",
+            ),
+            not_applicable_return_study=("calibration",),
+            not_applicable_probability_forecast=("calibration",),
         ),
     }
 )

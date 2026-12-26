@@ -9,7 +9,7 @@ from systokardia.validation.report import Section, ValidationReport, Value
 #: Names shown first; the rest follow by name. Stored JSON has sorted keys, so the order cannot
 #: come from the report itself.
 _FIRST = (
-    *("fold", "path", "confidence", "test", "baseline", "run_id"),
+    *("fold", "path", "confidence", "test", "baseline", "regression", "run_id"),
     *("pooled_mean_return", "quantile_sharpe", "median_sharpe", "dsr", "pbo", "evaluated_test"),
     *("adjusted_p_value", "p_value", "sharpe", "n_checks"),
 )
@@ -30,7 +30,11 @@ def _text(value: Value) -> str:
 
 def _section(number: int, section: Section, invalid: bool) -> list[str]:
     flag = section.status.replace("_", " ").upper()
-    if invalid and section.status != "not_run" and section.key != "known_answers":
+    if (
+        invalid
+        and section.status not in ("not_run", "not_applicable")
+        and section.key != "known_answers"
+    ):
         flag += " (not valid)"
     lines = ["", f"{number}. {section.title}: {flag}"]
     if section.reason is not None:
@@ -57,7 +61,9 @@ def render_report(report: ValidationReport) -> str:
     elif report.validity == "not_established":
         lines.append("Validity not established: no known-answer tests were given.")
     lines += [
-        f"overall: {report.overall.upper()} (worst flag; read the numbers below)",
+        f"overall: {report.overall.upper()} (worst flag of the assessed sections; read the "
+        "numbers below)",
+        *([] if report.scope_note is None else [f"scope: {report.scope_note}"]),
         f"run: kind {run.kind}, {run.run_kind}, family {run.family or '-'}, code "
         f"{run.code_version}",
         f"trials read from ledger: {trials.total} ({trials.exploration} exploration, "
