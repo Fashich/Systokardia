@@ -44,7 +44,7 @@ Systokardia is a local-first research platform. One Python core holds all logic.
 
 ## Bars
 
-`data.bars` builds bars from trades in chunks and keeps its state between chunks, so the bars are the same for any chunking, down to the last bit (sums run trade by trade in source order). The output table has the bar index, start and close time (int64 microseconds UTC, the times of the first and last trade), open, high, low, close, volume, dollar volume, trade count, and the first and last aggregate trade id.
+`data.bars` builds bars from trades in chunks and keeps its state between chunks, so the bars are the same for any chunking, down to the last bit (sums run trade by trade in source order). The output table has the bar index, start and close time (int64 microseconds UTC, the times of the first and last trade), open, high, low, close, volume, dollar volume, trade count, the first and last aggregate trade id, and the longest pause between consecutive trades that ends in the bar, the pause from the last trade of the bar before it included (`max_pause_us`, bars version 2).
 
 - **Volume and dollar bars** close on the first trade at which the summed quantity, or the summed price times quantity, reaches the threshold. A trade is never split.
 - **Time bars** group trades by UTC clock bucket `[k * seconds, (k + 1) * seconds)`; `seconds` must divide a day. A bucket without trades gets no bar and is reported as a gap.
@@ -68,6 +68,10 @@ Systokardia is a local-first research platform. One Python core holds all logic.
 The bundle is exported locally and committed in `site/bundle/`, because CI has no ledger. `systokardia verify-static <dir>` checks a bundle without a ledger: only allowed files, every manifest hash, the bundle hash and the hash chain. The `pages-deploy` workflow verifies the committed bundle, builds the web app in `web/`, assembles its build with the bundle into one directory (`scripts/build_site.py`) and deploys it to Cloudflare Pages (`docs/DEPLOY.md`).
 
 The public web app (`web/`, P1-40) is static: an Overview screen and a Verify screen in the app shell from the design handoff, with only the screens that exist listed in the rail. It loads the bundle at runtime and shows only values read from it; a missing or failing bundle is shown as a failure, never filled with sample values. The verifier parses JSON with its own parser that keeps every number's text, rebuilds canonical JSON (keys by Unicode code point, Python's ASCII escapes) and checks file hashes, the bundle hash, each record hash and each `prev_hash` link with WebCrypto SHA-256. Its Vitest suite runs the shared vectors in `tests/vectors/canonical_json.json` and the committed bundle.
+
+## Market ECG
+
+`ecg.intervals.IntervalSeries` (P1-19) is the validated, immutable object every ECG metric and detector takes instead of raw bars. It is built from the close time and longest trade pause of each bar, an `IntervalConfig` (variant, maximum pause, bar config; no defaults), the content hashes of the source and a `synthetic` flag. Intervals, gap and zero flags, segment ids, the valid mask, counts and the content hash are derived, so they cannot disagree. `build_interval_series` reads a bar table and refuses one with a missing bar. `ecg.calibration.calibrate_dollar_threshold` sets the bar size from a calibration range and returns it with its provenance. Neither reads data by itself: loading an evaluation segment stays behind the ledger guard. Definitions: ADR 0005.
 
 ## Validation splits
 
