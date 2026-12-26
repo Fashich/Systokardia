@@ -21,6 +21,17 @@ The cardiology analogy is useful only if each term has a precise market definiti
 
 Heart rate variability definitions follow the Task Force of the European Society of Cardiology and the North American Society of Pacing and Electrophysiology (1996). Sample entropy follows Richman and Moorman (2000), and detrended fluctuation analysis follows Peng et al. (1994).
 
+### Interval series (FR-E1)
+
+- **Reference.** ADR 0005. Dollar bars as information-driven sampling follow Lopez de Prado (2018).
+- **Definition.** The interval of a bar is its close time minus the close time of the bar before it, in seconds, from trade timestamps. The primary series is the natural log of the interval; raw seconds are a separate variant and a separate member of the hypothesis family. An interval is a gap if the longest pause between two consecutive trades in it, the pause across its opening bar boundary included, exceeds the maximum pause. A gap is flagged, never imputed, and ends the segment; a window never crosses a segment. A long interval without a long pause is a slow bar and is valid.
+- **Zero intervals.** Bars that close at the same instant give an interval of 0. It is flagged and counted. In the log series it is a missing beat that keeps its position; in raw seconds it is an ordinary value. It never ends a segment.
+- **Bar size.** Mean daily dollar volume over the whole UTC days of a calibration range, divided by the target bars per day. The calibration range must end before the evaluation range starts.
+- **Assumptions.** Trade timestamps are correct and in order. Time bars are refused, because their duration is constant. Volume and tick imbalance bars are accepted and flagged as not primary.
+- **Known limits.** A pause does not say why trading stopped. A maximum pause inside the range of ordinary quiet pauses flags quiet markets, mostly in large bars, which hold more pauses; one that is too high misses short outages. If bars are small, more of them close at the same instant and the log series loses more beats, mostly in busy moments. The gap share and the zero share are therefore reported with every series.
+- **Left to registration.** Target bars per day, calibration range, maximum pause, variant. The maximum pause is chosen on the calibration segment together with the bar size, and each tested value is a trial.
+- **Cost.** Building a series of 100,000 beats took about 10 ms (median of 20 runs, one laptop, 2026-12-26).
+
 ## Hypotheses
 
 - **H1.** Variability and entropy metrics of the bar-duration series carry information about subsequent realized volatility beyond a realized-volatility baseline.
