@@ -2,8 +2,8 @@
 
 ``test_suite_check_passes`` runs the published sizes of :data:`SUITE` and is marked ``slow``. The
 gate and CI run it on every push, not nightly, so that a broken method stops the change that broke
-it. Budget: two minutes for all slow
-tests together. ``pytest -m "not slow"`` skips them while working on something else.
+it. Budget: two minutes for all slow tests
+together. ``pytest -m "not slow"`` skips them while working on something else.
 
 Seeds: one fixed seed (2026) starts every named stream, and each replication draws new returns
 from them, so 1000 replications are 1000 independent experiments. Before the seed was fixed here,
@@ -14,6 +14,7 @@ The fast tests show that the checks can fail: each one breaks a method on purpos
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +33,7 @@ from systokardia.runs.validation_checks import (
     FAMILY,
     SUITE,
     BootstrapCheckConfig,
+    CalibrationCheckConfig,
     CheckConfig,
     CorrectionCheckConfig,
     Measurement,
@@ -45,6 +47,8 @@ from systokardia.runs.validation_checks import (
 )
 from systokardia.validation import (
     BootstrapInterval,
+    CalibrationConfig,
+    CalibrationResult,
     DsrConfig,
     NotComputable,
     ReportInputs,
@@ -52,6 +56,7 @@ from systokardia.validation import (
     TrialCounts,
     correct_p_values,
     deflated_sharpe,
+    mincer_zarnowitz,
     pbo,
     stationary_bootstrap,
     validation_report,
@@ -114,6 +119,16 @@ def test_a_shortfall_moves_only_the_lower_bound() -> None:
     assert allowed.lower is not None
     assert allowed.lower < exact.lower
     assert allowed.upper == exact.upper
+
+
+def test_an_excess_moves_only_the_upper_bound() -> None:
+    hits = [True] * 7 + [False] * 93
+    exact = measure_rate("r", "near", hits, 0.05, 0.01)
+    allowed = measure_rate("r", "near", hits, 0.05, 0.01, excess=0.05)
+    assert exact.upper is not None
+    assert allowed.upper is not None
+    assert allowed.upper > exact.upper
+    assert allowed.lower == exact.lower
 
 
 def test_one_sided_rules_need_evidence() -> None:
@@ -180,7 +195,7 @@ def test_unknown_check_and_value_without_a_result_are_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with pytest.raises(ConfigError, match="no validation check"):
-        measurements(CheckConfig(n_replications=10, sharpe=0.2), SEED)
+        measurements(CheckConfig(n_replications=10), SEED)
     monkeypatch.setattr(checks, "deflated_sharpe", lambda *_: NotComputable(reason="test reason"))
     with pytest.raises(ConfigError, match="test reason"):
         measurements(SMALL, SEED)
@@ -259,6 +274,63 @@ def test_bootstrap_check_catches_a_narrow_interval(monkeypatch: pytest.MonkeyPat
     assert failures(measurements(config, SEED)) == []
     monkeypatch.setattr(checks, "stationary_bootstrap", narrow)
     assert names(measurements(config, SEED)) == {"zero_edge_coverage"}
+
+
+#: Overlapping five-step forecasts with strong defects, so that few replications are enough.
+CALIBRATION = CalibrationCheckConfig(
+    n_replications=200, n_obs=400, horizon=5, shift=1.0, flatness=0.2, max_excess=0.03
+)
+
+
+def _changed(**update: Any) -> Any:
+    """The calibration test with a changed result."""
+
+    def run(realized: Any, forecast: Any, config: CalibrationConfig, *, weighting: Any) -> Any:
+        result = mincer_zarnowitz(realized, forecast, config, weighting=weighting)
+        assert isinstance(result, CalibrationResult)
+        return result.model_copy(update={k: f(result) for k, f in update.items()})
+
+    return run
+
+
+def test_calibration_check_catches_ignored_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_hac(realized: Any, forecast: Any, config: CalibrationConfig, *, weighting: Any) -> Any:
+        plain = CalibrationConfig(horizon=1, lags=0)
+        return mincer_zarnowitz(realized, forecast, plain, weighting=weighting)
+
+    assert failures(measurements(CALIBRATION, SEED)) == []
+    monkeypatch.setattr(checks, "mincer_zarnowitz", no_hac)
+    assert names(measurements(CALIBRATION, SEED)) == {
+        "calibrated_weighted_rejection_rate",
+        "calibrated_level_rejection_rate",
+    }
+
+
+def test_calibration_check_catches_a_test_of_the_slope_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def slope_only(r: CalibrationResult) -> float:
+        return math.erfc(abs(r.slope - 1.0) / r.se_slope / math.sqrt(2.0))
+
+    monkeypatch.setattr(checks, "mincer_zarnowitz", _changed(p_value=slope_only))
+    broken = names(measurements(CALIBRATION, SEED))
+    assert {"shifted_weighted_power", "shifted_level_power"} <= broken
+
+
+def test_calibration_check_catches_a_test_that_never_rejects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(checks, "mincer_zarnowitz", _changed(p_value=lambda _: 1.0))
+    assert len(names(measurements(CALIBRATION, SEED))) == 6
+
+
+def test_calibration_check_catches_a_log_regression(monkeypatch: pytest.MonkeyPatch) -> None:
+    def on_logs(realized: Any, forecast: Any, config: CalibrationConfig, *, weighting: Any) -> Any:
+        del weighting
+        return mincer_zarnowitz(np.log(realized), np.log(forecast), config, weighting="level")
+
+    monkeypatch.setattr(checks, "mincer_zarnowitz", on_logs)
+    assert "calibrated_weighted_rejection_rate" in names(measurements(CALIBRATION, SEED))
 
 
 # Ledger and report

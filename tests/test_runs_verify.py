@@ -122,6 +122,7 @@ def test_default_registry_has_the_re_executable_kinds() -> None:
         "selftest",
         "synthetic-zero-edge",
         "validation-bootstrap",
+        "validation-calibration",
         "validation-correction",
         "validation-pbo",
         "validation-selection",
