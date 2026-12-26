@@ -245,6 +245,21 @@ def test_coverage_on_ar1_data() -> None:
     assert 0.83 <= cov <= 0.96
 
 
+def test_variance_of_the_mean_matches_the_exact_formula() -> None:
+    # Politis and Romano (1994): given the data, the variance of the resampled mean is a weighted
+    # sum of circular autocovariances with weights (1 - k / n) * (1 - 1 / L) ** k.
+    n, length, n_resamples = 100, 5.0, 40_000
+    x = ar1(RunRng(2026).generator("test-data-exact"), n, 0.5, 0.0)
+    d = x - x.mean()
+    cov = np.array([np.mean(d * np.roll(d, -k)) for k in range(n)])
+    k = np.arange(1, n)
+    exact = (cov[0] + 2 * np.sum((1 - k / n) * (1 - 1 / length) ** k * cov[1:])) / n
+    indices = stationary_indices(n, length, n_resamples, RunRng(2026).generator("test-exact"))
+    simulated = x[indices].mean(axis=1).var()
+    # The relative sd of a variance from 40000 near-normal means is sqrt(2 / 40000) = 0.7%.
+    assert simulated == pytest.approx(exact, rel=0.03)
+
+
 def test_blocks_matter_on_dependent_data() -> None:
     # Ignoring the dependence (block length 1) understates the variance about threefold for
     # phi 0.5, so coverage drops far below what the block bootstrap gives.
