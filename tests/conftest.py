@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+import os
+import sqlite3
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import polars as pl
 import pytest
 
-from systokardia.data import ColumnSpec, TableSchema
+from systokardia.data import HOME_ENV, ColumnSpec, TableSchema, default_home
 from systokardia.ledger import RegistrationInput
 
 #: Synthetic registration file. Every value in it is a test value, not a research choice.
@@ -24,6 +28,42 @@ def sample_registration_data() -> RegistrationData:
     """Return a fresh copy of the synthetic registration as plain JSON data."""
     data: RegistrationData = json.loads(REGISTRATION_SAMPLE.read_text(encoding="utf-8"))
     return data
+
+
+LEDGER_ENV = "SYSTOKARDIA_LEDGER"
+
+
+def _real_places() -> tuple[Path, ...]:
+    """The owner's data homes and ledger files, read before any test changes the environment."""
+    named = [Path(os.environ[name]) for name in (HOME_ENV, LEDGER_ENV) if os.environ.get(name)]
+    return tuple(place.expanduser().resolve() for place in (default_home(), *named))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_real_ledger(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Keep every test, known-answer checks included, away from the real ledger.
+
+    The ledger is append-only, so a record a test writes there could never be removed. The
+    default data home points to a temporary folder for the whole session, and opening any SQLite
+    file in a real data home fails the test, however its path was built.
+    """
+    real = _real_places()
+    connect = sqlite3.connect
+
+    def guarded(database: Any, *args: Any, **kwargs: Any) -> sqlite3.Connection:
+        text = os.fsdecode(database)
+        path = Path(url2pathname(urlsplit(text).path) if text.startswith("file:") else text)
+        resolved = path.resolve()
+        if any(resolved.is_relative_to(place) for place in real):
+            raise AssertionError(f"a test tried to open the real ledger or data home: {resolved}")
+        opened: sqlite3.Connection = connect(database, *args, **kwargs)
+        return opened
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(HOME_ENV, str(tmp_path_factory.mktemp("default-home")))
+        patch.delenv(LEDGER_ENV, raising=False)
+        patch.setattr(sqlite3, "connect", guarded)
+        yield
 
 
 @pytest.fixture

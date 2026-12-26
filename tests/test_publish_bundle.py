@@ -15,12 +15,13 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+import bundle_fixture
 from systokardia.cli.app import app
 from systokardia.core import ConfigError, DataError, LedgerError
 from systokardia.core.hashing import canonical_json, config_hash, sha256_hex
 from systokardia.data.publication import FOOTER, check_exportable, check_series_publishable
 from systokardia.ledger import GENESIS_HASH, DatasetInput, Ledger, RunInput
-from systokardia.publish import LocalIdentity, build_bundle, export_static
+from systokardia.publish import LocalIdentity, build_bundle, export_static, verify_bundle
 from systokardia.publish import bundle as bundle_module
 from systokardia.publish.vectors import build_vectors, render
 from systokardia.runs.known_answers import ZeroEdgeConfig, record_zero_edge
@@ -366,7 +367,37 @@ def test_cli_export_static(filled: Ledger, tmp_path: Path) -> None:
     assert "not an empty directory" in busy.output
 
 
+@pytest.mark.usefixtures("cli_env")
+def test_a_recorded_selftest_passes_the_export(tmp_path: Path) -> None:
+    """The selftest command records by default; that ledger must stay publishable."""
+    runner = CliRunner()
+    assert runner.invoke(app, ["selftest"]).exit_code == 0
+    out = tmp_path / "site"
+    exported = runner.invoke(app, ["export-static", "--out", str(out)])
+    assert exported.exit_code == 0, exported.output
+    assert "records 1  datasets 0" in exported.output
+    checked = runner.invoke(app, ["verify-static", str(out)])
+    assert checked.exit_code == 0, checked.output
+    (name,) = (out / "ledger" / "records").iterdir()
+    record = json.loads(name.read_text(encoding="utf-8"))
+    assert (record["kind"], record["run_kind"]) == ("selftest", "selftest")
+    assert (record["counted"], record["data_hash"]) == (False, None)
+
+
 # ---------------------------------------------------------------- vectors
+
+
+def test_bundle_fixture_is_current_and_verifies(tmp_path: Path) -> None:
+    assert bundle_fixture.TARGET.read_text(encoding="utf-8") == bundle_fixture.render()
+    files = bundle_fixture.build_files()
+    for path, text in files.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+    assert verify_bundle(tmp_path).records == 4
+    chain = json.loads(files["ledger/chain.json"])
+    types = [entry["record_type"] for entry in chain["records"]]
+    assert types == ["dataset", "run", "family", "registration"]
 
 
 def test_vector_file_is_current() -> None:
