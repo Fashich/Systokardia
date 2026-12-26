@@ -21,6 +21,8 @@
 
 For each record in `ledger/chain.json`, in order: the SHA-256 of the record file equals `record_hash`, and the record's `prev_hash` equals the previous record's hash (the first equals `genesis_hash`). The last hash equals `tip_hash` and `manifest.json`'s `ledger_tip`. Every file listed in the manifest has the listed SHA-256.
 
+Dataset, family and registration records name their type in `record_type`. Run records have no such field and are known by their `run_id`; a verifier that compares the type with `chain.json` must allow for that. `tests/vectors/bundle_every_type.json` is a test bundle with one record of each type.
+
 A verifier that rebuilds the canonical text from the parsed record must follow the rules in ADR 0002 and pass `tests/vectors/canonical_json.json`. Numbers are already written the way Python writes them; keep each number's text unchanged. Keys sort by Unicode code point.
 
 A passing check shows that the published records are internally consistent and unchanged since they were written. It does not prove that the computations were run honestly.

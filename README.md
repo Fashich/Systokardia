@@ -26,6 +26,8 @@ With [uv](https://docs.astral.sh/uv/) installed, one command clones the reposito
 git clone https://github.com/Fashich/Systokardia; cd Systokardia; uv run systokardia selftest
 ```
 
+The self-test also records its outcome in your local ledger; `selftest --no-record` runs the same checks and writes nothing.
+
 Then `uv run systokardia --help` lists the commands. The site can be built and previewed locally as described in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## What the site does and does not show
