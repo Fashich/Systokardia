@@ -1,8 +1,8 @@
 """Known-answer checks of the validation harness (goal G1, methodology "Known-answer tests").
 
-Every check draws synthetic returns whose true edge is fixed by construction, runs a validation
-method on them the way the validation report does, and compares a rate or a mean with the value
-the method should give. Returns are independent normal, from
+Every check draws synthetic data whose truth is fixed by construction, runs a validation method
+on them the way the validation report does, and compares a rate or a mean with the value the
+method should give. Returns are independent normal, from
 :func:`systokardia.data.synthetic.zero_edge_returns`; a planted edge adds a constant mean, so the
 true per-observation Sharpe ratio is known.
 
@@ -13,6 +13,8 @@ Checks (kind ``validation-<name>``, family ``ka-validation``):
 - ``pbo``: the probability of backtest overfitting of ``n_trials`` strategies.
 - ``correction``: Holm and Benjamini-Hochberg on ``n_trials`` independent return tests.
 - ``bootstrap``: the stationary bootstrap interval of the Sharpe ratio.
+- ``calibration``: the Mincer-Zarnowitz test on variance forecasts that are exactly right, too
+  high by a constant (slope still 1), or too flat (mean still right).
 
 Every check has its own random streams, so no two checks see the same returns.
 
@@ -20,7 +22,8 @@ Tolerances. With ``tail`` the probability that a correct method is rejected by o
 
 - ``near``: the count must lie in the central ``1 - tail`` range of a binomial distribution with
   the expected rate. A known shortfall of the method widens the range on the low side: the lower
-  bound then comes from the expected rate minus the shortfall.
+  bound then comes from the expected rate minus the shortfall. A known excess does the same on the
+  high side.
 - ``at_most`` and ``at_least``: the data must reject, at level ``tail``, that the true rate is on
   the wrong side of the bound. An ``at_least`` that passes therefore supports the stated power.
 - ``mean_near``: for quantities that are not yes or no, the mean over replications must lie within
@@ -52,6 +55,7 @@ from systokardia.ledger.models import Metric
 from systokardia.runs.registry import RunContext, Runner, RunOutput
 from systokardia.validation import (
     BootstrapConfig,
+    CalibrationConfig,
     CorrectionConfig,
     DeflatedSharpe,
     DsrConfig,
@@ -60,6 +64,7 @@ from systokardia.validation import (
     TrialCounts,
     correct_p_values,
     deflated_sharpe,
+    mincer_zarnowitz,
     pbo,
     stationary_bootstrap,
 )
@@ -72,29 +77,34 @@ _Rate = Annotated[float, Field(gt=0.0, lt=1.0)]
 
 
 class CheckConfig(Config):
-    """Sizes, planted edge and tolerances of one check. ``sharpe`` is per observation."""
+    """Sizes and tolerances of one check."""
 
     version: Literal[1] = 1
     n_replications: Annotated[int, Field(ge=2)]
     n_obs: Annotated[int, Field(ge=20)] = 250
-    sigma: Annotated[float, Field(gt=0.0)] = 0.01
-    sharpe: Annotated[float, Field(gt=0.0)]
     alpha: _Rate = 0.05
     min_power: _Rate = 0.80
     tail: _Rate = 0.001
 
 
-class SingleConfig(CheckConfig):
+class ReturnCheckConfig(CheckConfig):
+    """A check on returns with a planted edge. ``sharpe`` is per observation."""
+
+    sigma: Annotated[float, Field(gt=0.0)] = 0.01
+    sharpe: Annotated[float, Field(gt=0.0)]
+
+
+class SingleConfig(ReturnCheckConfig):
     """One strategy per replication."""
 
 
-class SelectionConfig(CheckConfig):
+class SelectionConfig(ReturnCheckConfig):
     """The best of ``n_trials`` strategies per replication."""
 
     n_trials: Annotated[int, Field(ge=2)]
 
 
-class PboCheckConfig(CheckConfig):
+class PboCheckConfig(ReturnCheckConfig):
     """PBO of ``n_trials`` strategies. An even number makes the expected value one half."""
 
     n_trials: Annotated[int, Field(ge=2, multiple_of=2)]
@@ -102,7 +112,7 @@ class PboCheckConfig(CheckConfig):
     max_pbo: _Rate = 0.05
 
 
-class CorrectionCheckConfig(CheckConfig):
+class CorrectionCheckConfig(ReturnCheckConfig):
     """``n_trials`` independent tests, ``n_planted`` of them with the planted edge."""
 
     n_trials: Annotated[int, Field(ge=2)]
@@ -115,7 +125,7 @@ class CorrectionCheckConfig(CheckConfig):
         return self
 
 
-class BootstrapCheckConfig(CheckConfig):
+class BootstrapCheckConfig(ReturnCheckConfig):
     """Two-sided Sharpe ratio intervals with confidence ``1 - alpha``.
 
     ``max_shortfall`` is how far the coverage may stay below the confidence level. The stationary
@@ -125,6 +135,26 @@ class BootstrapCheckConfig(CheckConfig):
 
     n_resamples: Annotated[int, Field(ge=100)]
     max_shortfall: Annotated[float, Field(ge=0.0, lt=0.5)]
+
+
+class CalibrationCheckConfig(CheckConfig):
+    """Variance forecasts whose calibration is known.
+
+    The log variance follows an AR(1) process with coefficient ``persistence`` and standard
+    deviation ``log_sd``. The realized value is the variance times the mean of ``horizon``
+    overlapping squared standard normal draws, so its expected value is the variance and errors
+    ``horizon - 1`` steps apart are correlated. ``shift`` is the constant added by the biased
+    forecast, as a share of the mean variance. ``flatness`` is the share of the variation around
+    the mean that the tilted forecast keeps. ``max_excess`` is how far the false-alarm rate may
+    lie above ``alpha``; the test rejects slightly too often (docs/METHODOLOGY.md).
+    """
+
+    horizon: Annotated[int, Field(ge=1)]
+    persistence: Annotated[float, Field(ge=0.0, lt=1.0)] = 0.9
+    log_sd: Annotated[float, Field(gt=0.0)] = 0.5
+    shift: Annotated[float, Field(gt=0.0)]
+    flatness: _Rate
+    max_excess: Annotated[float, Field(ge=0.0, lt=0.5)]
 
 
 class Measurement(BaseModel):
@@ -163,10 +193,12 @@ def measure_rate(
     tail: float,
     *,
     shortfall: float = 0.0,
+    excess: float = 0.0,
 ) -> Measurement:
     """Compare the share of ``hits`` with the rate ``p`` by ``near``, ``at_most`` or ``at_least``.
 
-    ``shortfall`` applies to ``near`` only: the true rate may lie in ``[p - shortfall, p]``.
+    ``shortfall`` and ``excess`` apply to ``near`` only: the true rate may lie in
+    ``[p - shortfall, p + excess]``.
 
     Raises:
         ConfigError: if there are no replications, or too few for the rule to ever pass.
@@ -180,7 +212,8 @@ def measure_rate(
     above = np.concatenate([[1.0], np.asarray(bdtrc(counts[:-1], n, p))])
     if rule == "near":
         low_tail = np.asarray(bdtr(counts, n, p - shortfall))
-        accepted = (low_tail > tail / 2.0) & (above > tail / 2.0)
+        high_tail = np.concatenate([[1.0], np.asarray(bdtrc(counts[:-1], n, p + excess))])
+        accepted = (low_tail > tail / 2.0) & (high_tail > tail / 2.0)
     elif rule == "at_most":
         accepted = below <= tail
     elif rule == "at_least":
@@ -234,7 +267,7 @@ def _need[T](value: T | NotComputable) -> T:
     return value
 
 
-def _draw(config: CheckConfig, columns: int, rng: np.random.Generator) -> FloatArray:
+def _draw(config: ReturnCheckConfig, columns: int, rng: np.random.Generator) -> FloatArray:
     return zero_edge_returns(config.n_obs, columns, config.sigma, rng)
 
 
@@ -400,12 +433,68 @@ def _bootstrap(config: BootstrapCheckConfig, rng: RunRng) -> list[Measurement]:
     ]
 
 
+def _variance_forecasts(
+    config: CalibrationCheckConfig, rng: np.random.Generator
+) -> tuple[FloatArray, FloatArray]:
+    """Realized values and the exactly calibrated forecast of each."""
+    n, h, phi = config.n_obs, config.horizon, config.persistence
+    first, *shocks = rng.standard_normal(n).tolist()
+    scale = math.sqrt(1.0 - phi**2)
+    state = [first]
+    for shock in shocks:
+        state.append(phi * state[-1] + scale * shock)
+    # Daily variances near 1e-4, the size of real ones, so that scaling problems would show.
+    variance: FloatArray = 1e-4 * np.exp(config.log_sd * np.array(state))
+    squares = rng.standard_normal(n + h - 1) ** 2
+    return variance * np.convolve(squares, np.ones(h) / h, mode="valid"), variance
+
+
+def _calibration(config: CalibrationCheckConfig, rng: RunRng) -> list[Measurement]:
+    settings = CalibrationConfig(horizon=config.horizon)
+    weightings: tuple[Literal["weighted", "level"], ...] = ("weighted", "level")
+    mean = 1e-4 * math.exp(config.log_sd**2 / 2.0)
+    forecasts: dict[str, Callable[[FloatArray], FloatArray]] = {
+        "calibrated": lambda f: f,
+        "shifted": lambda f: f + config.shift * mean,
+        "tilted": lambda f: mean + config.flatness * (f - mean),
+    }
+    found: list[Measurement] = []
+    for name, change in forecasts.items():
+        draws = rng.generator(f"calibration.{name}")
+        rejected: dict[str, list[bool]] = {w: [] for w in weightings}
+        for _ in range(config.n_replications):
+            realized, true = _variance_forecasts(config, draws)
+            for w in weightings:
+                result = _need(mincer_zarnowitz(realized, change(true), settings, weighting=w))
+                rejected[w].append(result.p_value < config.alpha)
+        for w in weightings:
+            if name == "calibrated":
+                found.append(
+                    measure_rate(
+                        f"calibrated_{w}_rejection_rate",
+                        "near",
+                        rejected[w],
+                        config.alpha,
+                        config.tail,
+                        excess=config.max_excess,
+                    )
+                )
+            else:
+                found.append(
+                    measure_rate(
+                        f"{name}_{w}_power", "at_least", rejected[w], config.min_power, config.tail
+                    )
+                )
+    return found
+
+
 _CHECKS: dict[type[CheckConfig], tuple[str, Callable[[Any, RunRng], list[Measurement]]]] = {
     SingleConfig: ("single", _single),
     SelectionConfig: ("selection", _selection),
     PboCheckConfig: ("pbo", _pbo),
     CorrectionCheckConfig: ("correction", _correction),
     BootstrapCheckConfig: ("bootstrap", _bootstrap),
+    CalibrationCheckConfig: ("calibration", _calibration),
 }
 
 
@@ -470,4 +559,10 @@ SUITE: tuple[CheckConfig, ...] = (
     PboCheckConfig(n_replications=300, n_obs=500, sharpe=0.3, n_trials=20, n_blocks=8),
     CorrectionCheckConfig(n_replications=1000, n_obs=500, sharpe=0.25, n_trials=20, n_planted=5),
     BootstrapCheckConfig(n_replications=1000, sharpe=0.25, n_resamples=500, max_shortfall=0.02),
+    *(
+        CalibrationCheckConfig(
+            n_replications=1000, n_obs=1000, horizon=h, shift=0.4, flatness=0.4, max_excess=0.015
+        )
+        for h in (1, 5)
+    ),
 )
