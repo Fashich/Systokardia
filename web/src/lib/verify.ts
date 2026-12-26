@@ -139,6 +139,16 @@ function provenanceOf(body: JsonValue): Provenance | null {
   };
 }
 
+/**
+ * The type a record's own fields state. Run records carry no `record_type`: their hashed body
+ * starts from the first ledger version, which held runs only, so they are known by `run_id`.
+ */
+function statedType(body: JsonValue): string | undefined {
+  const stated = field(body, "record_type");
+  if (stated !== undefined) return textOf(stated);
+  return textOf(field(body, "run_id")) === undefined ? undefined : "run";
+}
+
 export interface Summary {
   facts: BundleFacts;
   recordCount: number;
@@ -351,7 +361,7 @@ async function verifyRecord(
   const prev = textOf(field(body, "prev_hash"));
   result.chainLink = prev === previous ? "pass" : "fail";
   if (result.chainLink === "fail") result.problems.push("prev_hash does not link to the record before");
-  if (textOf(field(body, "record_type")) !== recordType) {
+  if (statedType(body) !== recordType) {
     result.problems.push("record_type differs from the chain entry");
   }
   result.provenance = provenanceOf(body);
