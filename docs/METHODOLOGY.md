@@ -131,6 +131,32 @@ Bollerslev (1986); Glosten, Jagannathan and Runkle (1993); Diebold and Mariano (
 - **Known limits.** Forecasts are one step ahead; EGARCH is not implemented. With 1000 training returns, GARCH estimates vary a lot (`beta` had a standard deviation of 0.07). The Diebold-Mariano test rejects too often when loss differences are dependent: about 10% instead of 5% for a coefficient of 0.5 and 100 observations. It compares forecasts, not models, and its usual theory does not cover nested models with estimated parameters.
 - **Not computable.** For the test: too few losses, identical losses, or a constant loss difference.
 
+### Validation report (FR-V9)
+
+One report per evaluated trial, with a flag for each method. A flag is a summary; the raw numbers are always printed with it. The thresholds are conventions of this project, not laws.
+
+Thresholds version 1:
+
+| Section | Pass | Warn | Fail |
+|---|---|---|---|
+| Walk-forward | pooled mean return above 0 and more than half of the folds positive | only one of the two | neither |
+| Purged k-fold and CPCV | 5% quantile of the path Sharpe ratios above 0 | only the median above 0 | median not above 0 |
+| Deflated Sharpe ratio | at least 0.95 | at least 0.90 | below 0.90 |
+| PBO | at most 0.05 | at most 0.50 | above 0.50 |
+| Stationary bootstrap | lower bound of the 95% interval of the Sharpe ratio above 0 | only that of the 90% interval | neither |
+| Multiple testing (alpha 0.05) | evaluated test significant after the correction | only before it | not significant |
+| Baselines (alpha 0.05) | significantly better than every baseline | lower mean loss than every baseline, not all significant | not better than some baseline |
+| Known-answer tests | all passed | (none) | any failed |
+
+- **Where they come from.** Rejecting a PBO above 0.05 is described as customary by Bailey, Borwein, Lopez de Prado and Zhu (2017). 0.95 and 0.05 are the usual 5% level. All warn bounds and the first two rows are choices of this project.
+- **Versions.** The version, its hash and every value are part of the report and of its configuration hash. A published version is never edited; new values get a new version.
+- **Costs.** Every return-based number is net of fees and slippage: `net = gross - turnover * (fee_bps + slippage_bps) / 10000`. The assumptions and their source are printed. Forecast losses involve no trades, so no costs apply to them.
+- **Overall flag.** If a known-answer test failed, the whole report is marked not valid. Otherwise the overall flag is the worst section flag, in the order fail, incomplete, warn, pass. `incomplete` means that nothing failed but at least one section was not run. A section that was not run is never a pass.
+- **Return tests.** The p-value of a return series is `1 - PSR(0)` with the moments used for the deflated Sharpe ratio.
+- **Several baselines.** Passing needs significance against every baseline, so the p-values are not corrected for the number of baselines.
+- **Registration.** For a registered run the report lists the hypotheses, the evaluation passes, and any difference in alpha or correction method. The trial counts come from the ledger.
+- **Known limits.** Costs are linear: market impact, funding and borrowing are not modelled. PBO covers only the trials that are supplied, so the report prints that number next to the ledger's count. The 5% quantile over few CPCV paths is close to their minimum. A study without traded returns cannot run the return-based sections, so its overall flag is `incomplete` at best.
+
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
