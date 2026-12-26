@@ -11,6 +11,15 @@ const BUNDLE = fileURLToPath(new URL("../../site/bundle/", import.meta.url));
 
 const fromDisk: Fetcher = async (path) => new Uint8Array(await readFile(BUNDLE + path));
 
+// A test bundle with one record of every type (tests/bundle_fixture.py). The committed bundle
+// holds only the types the real ledger has so far.
+const EVERY_TYPE = JSON.parse(
+  await readFile(
+    fileURLToPath(new URL("../../tests/vectors/bundle_every_type.json", import.meta.url)),
+    "utf-8",
+  ),
+) as Record<string, string>;
+
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
@@ -79,6 +88,50 @@ describe("committed bundle", () => {
     expect(first?.provenance?.provider).toBe(body.provider);
     expect(first?.provenance?.rowCount).toBe(String(body.row_count));
     expect(first?.provenance?.sources.length).toBeGreaterThan(0);
+  });
+});
+
+describe("bundle with every record type", () => {
+  /** Serve the test bundle, optionally with a changed chain.json. */
+  const serve =
+    (chain?: string): Fetcher =>
+    (path) => {
+      const body = path === "ledger/chain.json" && chain !== undefined ? chain : EVERY_TYPE[path];
+      return body === undefined
+        ? Promise.reject(new Error(`${path}: HTTP 404`))
+        : Promise.resolve(encode(body));
+    };
+
+  /** The chain with the entry of one type relabelled as another. */
+  const relabel = (from: string, to: string): string => {
+    const chain = JSON.parse(EVERY_TYPE["ledger/chain.json"] ?? "") as {
+      records: { record_type: string }[];
+    };
+    for (const entry of chain.records) if (entry.record_type === from) entry.record_type = to;
+    return JSON.stringify(chain);
+  };
+
+  it("passes, runs included", async () => {
+    const report = await verifyBundle(serve());
+    expect(report.records.map((r) => [r.recordType, r.problems])).toEqual([
+      ["dataset", []],
+      ["run", []],
+      ["family", []],
+      ["registration", []],
+    ]);
+    expect(report.outcome).toBe("pass");
+  });
+
+  it.each([
+    ["run", "dataset"],
+    ["dataset", "run"],
+    ["family", "run"],
+    ["registration", "run"],
+  ])("fails a %s labelled as a %s", async (from, to) => {
+    const report = await verifyBundle(serve(relabel(from, to)));
+    const wrong = report.records.filter((r) => r.problems.length > 0);
+    expect(wrong.map((r) => r.problems)).toEqual([["record_type differs from the chain entry"]]);
+    expect(report.outcome).toBe("fail");
   });
 });
 
