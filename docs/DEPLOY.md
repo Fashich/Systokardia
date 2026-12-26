@@ -13,7 +13,8 @@ The public bundle publishes the whole hash chain of one ledger, and the chain ca
 
 - Keep the public data home for real data only: fetched provider datasets, bars built from them, and the runs on them.
 - Run `data synthetic`, known-answer checks and other experiments in a separate data home, chosen with `--home <dir>` or the `SYSTOKARDIA_HOME` environment variable.
-- `selftest` and `ledger verify` runs may stay in the public data home; they read no data.
+- `selftest` runs may stay in the public data home. They read no dataset, are not counted as trials, and the export publishes them like any other record. `ledger verify` appends a `verify` run, which may stay too.
+- `selftest` records its outcome in the ledger by default. A record can never be removed, and it appears in the next exported bundle. Keep the default when you want a lasting record that hashing and seeded randomness gave the pinned answers on this machine and code version, for example after an upgrade. Use `selftest --no-record` for a quick check, in scripts, or when trying out the installation: it runs the same checks and writes nothing.
 
 Example, in PowerShell:
 
