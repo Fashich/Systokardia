@@ -89,6 +89,24 @@ The public web app (`web/`, P1-40) is static: an Overview screen and a Verify sc
 
 `validation.baselines` (P1-16) holds the baseline variance forecasters behind one interface: `fit` on training data, then `one_step` forecasts that use only earlier observations. `out_of_sample` runs a forecaster over walk-forward splits. `validation.garch` estimates the GARCH models with SciPy, and `validation.forecast_comparison` has the losses and the Diebold-Mariano test.
 
+`validation.report` (P1-17) builds the validation report of a recorded trial: the eight sections below, each with a flag, the rule and thresholds behind it, and the raw numbers.
+
+| Section key | Input | Headline numbers |
+|---|---|---|
+| `walk_forward` | returns and walk-forward folds | `pooled_mean_return`, `positive_share` |
+| `cross_validation` | one return series per CPCV path, optionally the purged k-fold series | `quantile_sharpe`, `median_sharpe` |
+| `deflated_sharpe` | returns of the run, trials from the ledger | `dsr`, `n_trials` |
+| `pbo` | returns of every trial | `pbo`, `n_trials_given`, `n_trials_in_ledger` |
+| `bootstrap` | returns of the run | `sharpe`, bounds in `table` |
+| `multiple_testing` | named tests on returns or forecast losses | `p_value`, `adjusted_p_value` |
+| `baselines` | losses or returns of the candidate and each baseline | `n_beaten`, `n_beaten_significantly` |
+| `known_answers` | ids of `known_answer` runs with a `passed` metric | `n_checks`, `n_failed` |
+
+- **Schema.** `ValidationReport` is versioned canonical JSON and is what the API will serve. Top level: `validity`, `overall`, `run`, `config` and its hash, `thresholds_version` and `thresholds_hash`, `trials`, `registration`, `returns_hash` and `sections`. A section has `key`, `title`, `status` (`pass`, `warn`, `fail`, `not_run`), `reason` (only when not run), `rule`, `thresholds`, `numbers` and `table`.
+- **Costs.** Callers pass gross returns with turnover (`validation.costs.TradedReturns`) and a `CostModel`, which has no defaults. The report computes the net returns itself. If the run recorded a `returns_hash` or `statistic`, it must match the net returns.
+- **Thresholds.** `validation.thresholds` holds the published versions. A version never changes, and a test pins the hash of each one.
+- **Storage.** `record_report` appends a run of kind `report`, which never counts as a trial, and writes `results/<run id>.json`, whose SHA-256 is the ledger's result hash. `systokardia report show` checks that hash before it prints. Reports have no registered runner yet, so `ledger verify` calls them not re-executable.
+
 ## Anatomy of a run
 
 1. A config is validated and hashed.
@@ -127,6 +145,7 @@ systokardia validate cpcv <run>
 systokardia risk var <dataset> --method --level
 systokardia ledger ls [--families] | show <run> | check | copy | verify <run>
 systokardia hypothesis register <file> | ls | show <id>
+systokardia report show <run>
 systokardia export-static --out <dir>
 systokardia verify-static <dir>
 systokardia case run <name>
