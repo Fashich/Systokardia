@@ -248,6 +248,14 @@ _SQL_EVALUATION_PASSES = (
     "SELECT COUNT(DISTINCT registration_id) FROM runs WHERE family = ? "  # noqa: S608
     f"AND {_EVALUATION_READ}"
 )
+#: A family is reported once a valid report covers one of its runs on the evaluation segment.
+_SQL_REPORTED = """
+SELECT EXISTS (
+  SELECT 1 FROM runs WHERE family = ? AND run_kind = 'report'
+    AND json_extract(metrics_json, '$.validity') = 'valid'
+    AND json_extract(metrics_json, '$.evaluated_run_kind') = 'confirmatory'
+)
+"""
 _SQL_POST_HOC = """
 SELECT EXISTS (
   SELECT 1 FROM runs r JOIN chain c ON c.record_type = 'run' AND c.record_id = r.run_id
@@ -878,8 +886,9 @@ class Ledger:
     def family_summaries(self) -> list[FamilySummary]:
         """Return one summary per family, in creation order.
 
-        Every family shows as ``unreported`` until report records exist (ADR 0006 section 6),
-        so a registered family cannot drop out of view.
+        A family shows as ``unreported`` until a valid validation report of one of its
+        confirmatory runs is recorded, whatever that report found (ADR 0006 section 6), so a
+        registered family cannot drop out of view.
         """
         return [
             FamilySummary(
@@ -892,7 +901,11 @@ class Ledger:
                 evaluation_passes=self._conn.execute(
                     _SQL_EVALUATION_PASSES, (row["family_id"],)
                 ).fetchone()[0],
-                status="unreported",
+                status=(
+                    "reported"
+                    if self._conn.execute(_SQL_REPORTED, (row["family_id"],)).fetchone()[0]
+                    else "unreported"
+                ),
             )
             for row in self._conn.execute(_SQL_FAMILY_SUMMARY).fetchall()
         ]
