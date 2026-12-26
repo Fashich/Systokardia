@@ -21,6 +21,10 @@ Definitions, shared by every bar kind:
 - Trade signs come from ``is_buyer_maker`` (a buyer that is the maker means the seller was
   the aggressor: sign -1, otherwise +1) or from the tick rule (sign of the price change, the
   previous sign when the price does not change, 0 before the first change).
+- ``max_pause_us`` is the longest pause between two consecutive trades that ends in the bar: the
+  pauses inside the bar and the one from the last trade of the bar before it to its first trade.
+  Every pause belongs to exactly one bar. The first bar has no trade before it, so only the
+  pauses inside it count.
 - Thresholds are configuration. They are never derived from the trades being built.
   :func:`suggest_threshold` works only on a calibration segment passed in by the caller.
 - What is left at the end is reported as the partial bar and never emitted as a bar.
@@ -43,7 +47,8 @@ from systokardia.core.errors import DataError
 from systokardia.data.normalize import ColumnSpec, TableSchema
 
 #: Version of the bar definitions above. Part of every bar config, so it enters the hash.
-BARS_VERSION: Literal[1] = 1
+#: Version 2 added ``max_pause_us``.
+BARS_VERSION: Literal[2] = 2
 SECOND_US = 1_000_000
 DAY_SECONDS = 86_400
 #: Gaps listed one by one in a report; the counts always cover all of them.
@@ -66,6 +71,7 @@ BAR_SCHEMA = TableSchema(
         ColumnSpec(name="trade_count", kind="int64"),
         ColumnSpec(name="first_agg_id", kind="int64"),
         ColumnSpec(name="last_agg_id", kind="int64"),
+        ColumnSpec(name="max_pause_us", kind="int64"),
     ),
     sort_key=("bar_index",),
     id_column="bar_index",
@@ -81,7 +87,7 @@ SignRule = Literal["buyer_maker", "tick_rule"]
 
 
 class _BarConfig(Config):
-    version: Literal[1] = BARS_VERSION
+    version: Literal[2] = BARS_VERSION
 
 
 class TimeBarConfig(_BarConfig):
@@ -224,6 +230,7 @@ class BarBuilder:
         self._open = self._high = self._low = self._close = 0.0
         self._volume = self._dollar = 0.0
         self._theta = 0
+        self._pause = 0
         # Time bars.
         self._width = config.seconds * SECOND_US if isinstance(config, TimeBarConfig) else 0
         self._bucket = 0
@@ -310,6 +317,8 @@ class BarBuilder:
         times, prices, qtys, ids = self._columns(trades)
         signs = self._signs(trades, prices) if self.sign_rule else None
         dollars = prices * qtys
+        before = times[0] if self._last_time is None else self._last_time
+        pauses = np.diff(times, prepend=before)
         buckets = times // self._width if self._width else None
         n = times.size
         pos = 0
@@ -321,11 +330,11 @@ class BarBuilder:
                     self._note_gap(bucket)
                 self._bucket = bucket
                 stop = int(np.searchsorted(buckets, bucket, side="right"))
-                self._absorb(pos, stop, times, prices, qtys, dollars, ids, signs)
+                self._absorb(pos, stop, times, pauses, prices, qtys, dollars, ids, signs)
             else:
                 hit = self._first_close(pos, qtys, dollars, signs)
                 stop = n if hit < 0 else hit + 1
-                self._absorb(pos, stop, times, prices, qtys, dollars, ids, signs)
+                self._absorb(pos, stop, times, pauses, prices, qtys, dollars, ids, signs)
                 if hit >= 0:
                     length, theta = self._count, self._theta
                     rows.append(self._emit())
@@ -383,6 +392,7 @@ class BarBuilder:
         pos: int,
         stop: int,
         times: npt.NDArray[np.int64],
+        pauses: npt.NDArray[np.int64],
         prices: npt.NDArray[np.float64],
         qtys: npt.NDArray[np.float64],
         dollars: npt.NDArray[np.float64],
@@ -401,6 +411,7 @@ class BarBuilder:
             int(ids[stop - 1]),
         )
         self._count += stop - pos
+        self._pause = max(self._pause, int(pauses[pos:stop].max()))
         self._volume = float(_chain(self._volume, qtys[pos:stop])[-1])
         self._dollar = float(_chain(self._dollar, dollars[pos:stop])[-1])
         if signs is not None:
@@ -420,9 +431,10 @@ class BarBuilder:
             self._count,
             self._first_id,
             self._last_agg,
+            self._pause,
         )
         self._bars += 1
-        self._count, self._volume, self._dollar, self._theta = 0, 0.0, 0.0, 0
+        self._count, self._volume, self._dollar, self._theta, self._pause = 0, 0.0, 0.0, 0, 0
         return row
 
     def _note_gap(self, bucket: int) -> None:
