@@ -16,13 +16,15 @@ from systokardia.ledger.registration import (
 
 Status = Literal["exploratory", "registered"]
 Metric = float | int | str | bool | None
-RunKind = Literal["exploration", "confirmatory", "abandoned", "selftest", "verify", "known_answer"]
+RunKind = Literal[
+    "exploration", "confirmatory", "abandoned", "selftest", "verify", "known_answer", "report"
+]
 Segment = Literal["calibration", "evaluation"]
 
 #: Run kinds that count as trials of their family (ADR 0006 section 2).
 COUNTED_RUN_KINDS: frozenset[str] = frozenset({"exploration", "confirmatory", "abandoned"})
 #: Run kinds that are recorded but never count as trials.
-UNCOUNTED_RUN_KINDS: frozenset[str] = frozenset({"selftest", "verify", "known_answer"})
+UNCOUNTED_RUN_KINDS: frozenset[str] = frozenset({"selftest", "verify", "known_answer", "report"})
 #: Run kinds that may name a registration and read the evaluation segment.
 REGISTERED_RUN_KINDS: frozenset[str] = frozenset({"confirmatory", "abandoned", "verify"})
 #: Record layout version written by this code. Version 1 records predate run kinds.
