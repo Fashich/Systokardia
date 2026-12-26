@@ -54,7 +54,7 @@ python -m pip install -e . --group dev
 python scripts/check.py
 ```
 
-`scripts/check.py` runs the format check, lint, type check, and tests with coverage. It is the same gate CI uses.
+`scripts/check.py` runs the format check, lint, type check, and tests with coverage. It is the same gate CI uses. The known-answer suite takes one to two minutes of it; `pytest -m "not slow"` skips it while you work, but the gate always runs it.
 
 Enable the versioned git hooks once per clone:
 

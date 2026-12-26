@@ -73,7 +73,7 @@ Politis and Romano (1994).
 - **Statistics.** Mean, sample standard deviation (`ddof = 1`) and Sharpe ratio (mean over standard deviation), all per observation and never annualized.
 - **Block length.** Given by the caller, or `n ** (1/3)` by default. The cube root matches the rate of the optimal block length (Politis and White, 2004) but not its data-driven constant; it is a convention and is recorded with each result. The automatic choice of Politis and White, with the correction of Patton, Politis and White (2009), is not implemented yet.
 - **Not computable.** Fewer than `min_observations` (default 20) observations, a constant series, or any resample on which the statistic has no value.
-- **Known limits.** Block bootstraps understate the variance of the mean in finite samples. For iid data the understatement is about `2L / n`, from centring at the sample mean. At `n = 200` the 95% interval for the mean covered the true value about 94% of the time on iid normal data and about 88 to 90% on an AR(1) series with coefficient 0.5, where the bootstrap variance was about 0.73 of the true variance. Ignoring the dependence (`L = 1`) gave about 70% on the same AR(1) data. Intervals on short, dependent series should be read as somewhat too narrow.
+- **Known limits.** Block bootstraps understate the variance of the mean in finite samples. For iid data the understatement is about `2L / n`, from centring at the sample mean. At `n = 200` the 95% interval for the mean covered the true value about 94% of the time on iid normal data and about 88 to 90% on an AR(1) series with coefficient 0.5, where the bootstrap variance was about 0.73 of the true variance. Ignoring the dependence (`L = 1`) gave about 70% on the same AR(1) data. Intervals on short, dependent series should be read as somewhat too narrow. The shortfall shrinks with length: with the exact bootstrap variance and a normal interval for the mean of iid normal data, coverage was 93.7% at `n = 250`, 94.6% at `n = 1000` and 95.0% at `n = 4000`. In the validation report this makes the bootstrap flag slightly too easy to pass on short series.
 
 ### Deflated Sharpe ratio (FR-V3)
 
@@ -160,6 +160,34 @@ Thresholds version 1:
 ## Known-answer tests
 
 Each estimator runs first on synthetic data where the true answer is known: an AR process with a known Hurst exponent, a series with planted regime breaks, and a strategy with zero true edge tested over many random trials. The validation harness must flag the zero-edge strategy as non-significant at the expected rate. Detectors report precision, recall, and detection delay on the planted breaks.
+
+### Validation harness
+
+The suite in `runs.validation_checks` draws independent normal returns with a known per-observation Sharpe ratio (zero, or a planted edge), runs a method the way the validation report does, and compares a rate with its known value. It runs in the gate and in CI on every push, within a budget of two minutes. These numbers are test evidence about the code, not research results.
+
+| Check | Setup | Known value | Accepted | Observed (seed 2026) |
+|---|---|---|---|---|
+| Single strategy | 4000 zero-edge series of 250 returns | DSR at or above 0.95 in 5% | 3.90% to 6.17% | 4.25% |
+| | 4000 with Sharpe ratio 0.2 | detected with power above 80% | at least 81.95% | 93.25% |
+| Best of 20 | 1000 zero-edge families of 500 returns, no deflation | 64.15% | 59.1% to 69.1% | 62.7% |
+| | the same with deflation | at most 5% | at most 2.9% | 0.2% |
+| | 1000 with one Sharpe ratio of 0.3 | power above 80% | at least 83.9% | 99.2% |
+| PBO | 300 zero-edge families of 20 by 500, 8 blocks | mean PBO 0.5 | 0.461 to 0.539 | 0.509 |
+| | 300 with one Sharpe ratio of 0.3 | PBO at most 0.05 with power above 80% | at least 87.0% | 98.0% |
+| Correction | 1000 sets of 20 zero-edge tests, uncorrected | any false alarm in 64.15% | 59.1% to 69.1% | 63.1% |
+| | the same with Holm | 4.88% | 2.8% to 7.3% | 4.7% |
+| | 1000 sets with 5 edges of 0.25, Benjamini-Hochberg | false discovery share 3.75% | 2.97% to 4.53% | 3.69% |
+| | the same sets with Holm | one given edge found with power above 80% | at least 83.9% | 99.9% |
+| Bootstrap | 1000 zero-edge series of 250 returns, 500 resamples | coverage 95%, shortfall up to 2 points | 90.2% to 97.1% | 92.9% |
+| | 1000 with Sharpe ratio 0.25 | lower bound above 0 with power above 80% | at least 83.9% | 98.4% |
+
+- **Replications and seed.** One fixed seed starts every random stream; each replication is a new, independent draw.
+- **Tolerance for rates.** The count of hits is binomial, so a two-sided check accepts the central 99.9% of the binomial distribution at the known rate. A correct method would fail one such check for about 1 seed in 1000, and a fixed seed makes the outcome repeatable. One-sided checks are stricter: the data must reject, at the 0.1% level, that the rate is on the wrong side of the bound. A passed power check therefore supports a power above 80%.
+- **Tolerance for means.** PBO and the false discovery share are not yes or no outcomes, so their mean must lie within 3.29 observed standard errors of the known value.
+- **Known values.** For `m` independent tests the chance of any false alarm is `1 - 0.95^m` without correction and `1 - (1 - 0.05 / m)^m` with Holm. With 5 planted edges among 20 tests, Benjamini-Hochberg has a false discovery share of `0.05 * 15 / 20`. With an even number of trials without edge, the out-of-sample rank of the in-sample winner is uniform, so the expected PBO is one half.
+- **Other seeds.** Seeds 1 and 2 passed every check as well. Over the three seeds the zero-edge DSR rate was 4.25% to 4.83%, the Holm rate 4.7% to 6.1%, the mean PBO 0.506 to 0.514, and the bootstrap coverage 91.3% to 93.2%.
+- **Bootstrap coverage.** The 95% interval covers less than 95% on short series, so this check allows a coverage from 93% to 95% before the binomial range is added. The shortfall belongs to the method, not to the code: the simulated variance matches the exact formula of Politis and Romano. See the limits of the stationary bootstrap above.
+- **Limits.** Returns are independent and normal here. The suite says nothing about dependent or heavy-tailed returns, where the documented limits of each method apply.
 
 HRV implementations are also checked against published reference values on public ECG RR data.
 
