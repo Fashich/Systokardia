@@ -92,12 +92,15 @@ def selftest_runner(context: RunContext) -> RunOutput:
 
 def default_runners() -> RunnerRegistry:
     """The runners for every run kind that can be re-executed today."""
-    # Imported here: known_answers builds on the types defined above.
+    # Imported here: both modules build on the types defined above.
     from systokardia.runs.known_answers import ZERO_EDGE_KIND, zero_edge_runner
+    from systokardia.runs.validation_checks import VALIDATION_RUNNERS
 
     registry = RunnerRegistry()
     registry.register("selftest", selftest_runner)
     registry.register(ZERO_EDGE_KIND, zero_edge_runner)
+    for kind, runner in VALIDATION_RUNNERS.items():
+        registry.register(kind, runner)
     return registry
 
 

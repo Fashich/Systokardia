@@ -118,7 +118,15 @@ def test_registry_rejects_duplicates_and_bad_names() -> None:
 
 
 def test_default_registry_has_the_re_executable_kinds() -> None:
-    assert DEFAULT_RUNNERS.kinds() == ("selftest", "synthetic-zero-edge")
+    assert DEFAULT_RUNNERS.kinds() == (
+        "selftest",
+        "synthetic-zero-edge",
+        "validation-bootstrap",
+        "validation-correction",
+        "validation-pbo",
+        "validation-selection",
+        "validation-single",
+    )
 
 
 # ---------------------------------------------------------------- pass, fail, diff
